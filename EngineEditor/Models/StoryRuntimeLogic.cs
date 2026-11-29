@@ -51,8 +51,10 @@ namespace EngineEditor.Models
                 throw new FormatException($"Condition '{scene.Name}' has an invalid numeric value.");
             }
 
-            float currentValue = variables.TryGetValue(scene.ConditionVariable.Trim(), out float value) ? value : 0;
-            return scene.ConditionOperator.Trim() switch
+            string variableName = (scene.ConditionVariable ?? "").Trim();
+            string operatorSymbol = (scene.ConditionOperator ?? "").Trim();
+            float currentValue = variables.TryGetValue(variableName, out float value) ? value : 0;
+            return operatorSymbol switch
             {
                 "==" => currentValue == targetValue,
                 ">" => currentValue > targetValue,
@@ -66,6 +68,9 @@ namespace EngineEditor.Models
 
         public static void ApplyVariableCommand(string expression, IDictionary<string, float> variables)
         {
+            if (string.IsNullOrWhiteSpace(expression))
+                throw new FormatException("Expected a command such as 'HP = 10', 'HP + 5' or 'HP - 2'.");
+
             var match = VariableAssignmentPattern.Match(expression);
             if (!match.Success)
                 throw new FormatException("Expected a command such as 'HP = 10', 'HP + 5' or 'HP - 2'.");

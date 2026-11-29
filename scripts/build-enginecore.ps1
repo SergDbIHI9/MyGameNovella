@@ -83,7 +83,6 @@ foreach ($component in @('graphics', 'window', 'system', 'audio')) {
         throw "The matching SFML runtime is missing: $libraryPath"
     }
     Copy-Item -LiteralPath $libraryPath -Destination $outputDirectory -Force
-    Copy-Item -LiteralPath $libraryPath -Destination $outputDirectory -Force
 }
 
 $fontPath = Join-Path $env:WINDIR 'Fonts\arial.ttf'

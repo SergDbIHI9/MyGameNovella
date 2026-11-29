@@ -61,7 +61,7 @@ public static class EditorSceneSearch
         if (string.IsNullOrWhiteSpace(query))
             return true;
         string value = query.Trim();
-        return scene.Name.Contains(value, StringComparison.OrdinalIgnoreCase)
+        return (scene.Name?.Contains(value, StringComparison.OrdinalIgnoreCase) ?? false)
             || (scene.Text?.Contains(value, StringComparison.OrdinalIgnoreCase) ?? false);
     }
 }

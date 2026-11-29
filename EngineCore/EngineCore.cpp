@@ -414,8 +414,46 @@ static void RenderCharacter(sf::RenderWindow &window, float targetX, float targe
     window.draw(*g_charSprite);
 }
 
+static void ResetRuntimeSessionState()
+{
+    g_dialogText.clear();
+    g_dialogUnicode.clear();
+    g_revealedCharacters = 0.0f;
+    g_characterName.clear();
+    g_choices.clear();
+    g_dialogueHistory.clear();
+
+    g_bgSprite.reset();
+    g_bgTexture.reset();
+    g_charSprite.reset();
+    g_charTexture.reset();
+    g_targetCharX = 0.0f;
+    g_targetCharY = 0.0f;
+    g_hasCharacter = false;
+
+    g_shakeTimer = 0.0f;
+    g_shakeDuration = 0.0f;
+    g_shakeIntensity = 0.0f;
+    g_flashTimer = 0.0f;
+    g_flashDuration = 0.0f;
+    g_flashColor = sf::Color::White;
+    g_currentAnimType = "None";
+    g_animTimer = 0.0f;
+
+    g_saveMenuMode = 0;
+    g_currentSceneSeen = false;
+    g_currentSceneIsChoice = false;
+    g_skipAdvanceTimer = 0.0f;
+    g_skipAdvanceRequested = false;
+
+    g_isFadingOut = false;
+    g_fadeTimer = 0.0f;
+    g_fadeDuration = 0.0f;
+}
+
 EXPORT void InitEngine(int width, int height, const char *title, const char *basePath)
 {
+    ResetRuntimeSessionState();
     g_lastError.clear();
     if (g_window) {
         delete g_window;
@@ -471,6 +509,7 @@ EXPORT void ShutdownEngine()
         delete g_window;
         g_window = nullptr;
     }
+    ResetRuntimeSessionState();
 }
 
 EXPORT void UpdateScene(const char *bgPath, const char *text, const char *charName, const char *charSpritePath, float charX, float charY)

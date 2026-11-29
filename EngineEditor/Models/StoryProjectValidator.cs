@@ -77,7 +77,7 @@ namespace EngineEditor.Models
 
                 if (scene.NodeType == "Condition")
                 {
-                    if (!SupportedConditionOperators.Contains(scene.ConditionOperator.Trim()))
+                    if (!SupportedConditionOperators.Contains((scene.ConditionOperator ?? "").Trim()))
                         diagnostics.Add(new StoryDiagnostic(StoryDiagnosticSeverity.Error, $"Условие «{scene.Name}» использует неизвестный оператор «{scene.ConditionOperator}»."));
                     if (!float.TryParse(scene.ConditionValue, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) || !float.IsFinite(value))
                         diagnostics.Add(new StoryDiagnostic(StoryDiagnosticSeverity.Error, $"Условие «{scene.Name}» должно сравнивать с конечным числом."));

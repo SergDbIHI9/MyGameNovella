@@ -81,6 +81,9 @@ namespace EngineEditor.Views
         private string? _pendingNodeType = null;
         private string? _currentProjectPath;
         private bool _isPlayerMode;
+        private SceneModel? _activeRuntimeScene;
+        private bool _suppressSelectionEngineUpdate;
+        private Thread? _engineThread;
 
         public MainWindow() : this(null)
         {
@@ -417,9 +420,12 @@ namespace EngineEditor.Views
             });
         }
 
+        private SceneModel? GetActiveRuntimeScene() =>
+            _isEngineRunning ? (_activeRuntimeScene ?? ScenesListBox.SelectedItem as SceneModel) : ScenesListBox.SelectedItem as SceneModel;
+
         private void SaveGameProgress(int slotIndex)
         {
-            if (_currentProjectPath is null || ScenesListBox.SelectedItem is not SceneModel scene)
+            if (_currentProjectPath is null || GetActiveRuntimeScene() is not SceneModel scene)
             {
                 ShowRuntimeDiagnostic("Невозможно сохранить игру: сначала откройте проект и выберите сцену.");
                 return;
@@ -650,7 +656,8 @@ namespace EngineEditor.Views
 
         private void OnPaletteItemPointerPressed(object? sender, PointerPressedEventArgs e)
         {
-            if (sender is Border border && border.Tag is string nodeType)
+            if (sender is Border border && border.Tag is string nodeType
+                && e.GetCurrentPoint(border).Properties.IsLeftButtonPressed)
             {
                 _isDraggingFromPalette = true;
                 _pendingNodeType = nodeType;
@@ -661,7 +668,8 @@ namespace EngineEditor.Views
 
         private void OnNodePointerPressed(object? sender, PointerPressedEventArgs e)
         {
-            if (sender is Border border && border.DataContext is SceneModel scene)
+            if (sender is Border border && border.DataContext is SceneModel scene
+                && e.GetCurrentPoint(border).Properties.IsLeftButtonPressed)
             {
                 _isDraggingNode = true;
                 _draggedScene = scene;
@@ -678,7 +686,8 @@ namespace EngineEditor.Views
 
         private void OnConnectorPointerPressed(object? sender, PointerPressedEventArgs e)
         {
-            if (sender is Control ctrl && ctrl.DataContext is SceneModel scene)
+            if (sender is Control ctrl && ctrl.DataContext is SceneModel scene
+                && e.GetCurrentPoint(ctrl).Properties.IsLeftButtonPressed)
             {
                 _isLinkingNodes = true;
                 _linkSourceScene = scene;
@@ -827,6 +836,28 @@ namespace EngineEditor.Views
             e.Pointer.Capture(null);
         }
 
+        protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+        {
+            base.OnPointerCaptureLost(e);
+            ResetPointerInteractionState();
+        }
+
+        private void ResetPointerInteractionState()
+        {
+            _isPanningCanvas = false;
+            _isDraggingFromPalette = false;
+            _pendingNodeType = null;
+            _isDraggingNode = false;
+            _draggedScene = null;
+            _draggedContainer = null;
+            _dragStartSnapshot = null;
+            _isLinkingNodes = false;
+            _linkSourceScene = null;
+            if (TempLinkLine != null)
+                TempLinkLine.Data = null;
+            Cursor = new Cursor(StandardCursorType.Arrow);
+        }
+
         private SceneModel? FindNodeAt(Point pos, SceneModel? exclude = null)
         {
             foreach (var scene in Scenes)
@@ -875,6 +906,18 @@ namespace EngineEditor.Views
         private SceneModel? FindReferencedScene(string? id, string? name)
         {
             return StoryRuntimeLogic.ResolveTarget(Scenes, id, name);
+        }
+
+        private SceneModel? TryFindReferencedScene(string? id, string? name)
+        {
+            try
+            {
+                return FindReferencedScene(id, name);
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
         }
 
         private void OnSceneNameChanged(object? sender, RoutedEventArgs e)
@@ -1237,13 +1280,13 @@ namespace EngineEditor.Views
             {
                 if (!string.IsNullOrWhiteSpace(scene.TargetSceneName) || !string.IsNullOrWhiteSpace(scene.TargetSceneId))
                 {
-                    var target = FindReferencedScene(scene.TargetSceneId, scene.TargetSceneName);
+                    var target = TryFindReferencedScene(scene.TargetSceneId, scene.TargetSceneName);
                     if (target != null && target != scene) DrawBezierLine(scene, target);
                 }
 
                 foreach (var choice in scene.Choices)
                 {
-                    var target = FindReferencedScene(choice.TargetSceneId, choice.TargetSceneName);
+                    var target = TryFindReferencedScene(choice.TargetSceneId, choice.TargetSceneName);
                     if (target != null && target != scene) DrawBezierLine(scene, target);
                 }
 
@@ -1251,12 +1294,12 @@ namespace EngineEditor.Views
                 {
                     if (!string.IsNullOrWhiteSpace(scene.TargetSceneIfTrue) || !string.IsNullOrWhiteSpace(scene.TargetSceneIfTrueId))
                     {
-                        var target = FindReferencedScene(scene.TargetSceneIfTrueId, scene.TargetSceneIfTrue);
+                        var target = TryFindReferencedScene(scene.TargetSceneIfTrueId, scene.TargetSceneIfTrue);
                         if (target != null && target != scene) DrawBezierLine(scene, target);
                     }
                     if (!string.IsNullOrWhiteSpace(scene.TargetSceneIfFalse) || !string.IsNullOrWhiteSpace(scene.TargetSceneIfFalseId))
                     {
-                        var target = FindReferencedScene(scene.TargetSceneIfFalseId, scene.TargetSceneIfFalse);
+                        var target = TryFindReferencedScene(scene.TargetSceneIfFalseId, scene.TargetSceneIfFalse);
                         if (target != null && target != scene) DrawBezierLine(scene, target);
                     }
                 }
@@ -1269,7 +1312,7 @@ namespace EngineEditor.Views
         {
             Dispatcher.UIThread.Post(() =>
             {
-                if (ScenesListBox.SelectedItem is SceneModel currentScene)
+                if (GetActiveRuntimeScene() is SceneModel currentScene)
                 {
                     if (currentScene.NodeType == "Choice")
                     {
@@ -1304,7 +1347,7 @@ namespace EngineEditor.Views
         {
             Dispatcher.UIThread.Post(() =>
             {
-                if (ScenesListBox.SelectedItem is SceneModel { NodeType: "Choice" } selectedScene
+                if (GetActiveRuntimeScene() is SceneModel { NodeType: "Choice" } selectedScene
                     && choiceIndex >= 0 && choiceIndex < Math.Min(selectedScene.Choices.Count, 4))
                 {
                     var choice = selectedScene.Choices[choiceIndex];
@@ -1336,7 +1379,16 @@ namespace EngineEditor.Views
                 return;
             }
 
-            ScenesListBox.SelectedItem = scene;
+            _activeRuntimeScene = scene;
+            _suppressSelectionEngineUpdate = true;
+            try
+            {
+                ScenesListBox.SelectedItem = scene;
+            }
+            finally
+            {
+                _suppressSelectionEngineUpdate = false;
+            }
             bool sceneWasAlreadySeen = scene.NodeType == "Dialogue"
                 && !_seenDialogueSceneIds.Add(scene.Id);
             SendSceneToEngine(
@@ -1543,7 +1595,8 @@ namespace EngineEditor.Views
                 }
                 catch (Exception ex)
                 {
-                    SetProjectStatus($"Ошибка аудиокоманды Lua: {ex.Message}", isError: true);
+                    Dispatcher.UIThread.Post(() =>
+                        SetProjectStatus($"Ошибка аудиокоманды Lua: {ex.Message}", isError: true));
                 }
             });
         }
@@ -1680,11 +1733,11 @@ namespace EngineEditor.Views
                 UpdateUndoButtons();
                 ScenesListBox.SelectedItem = null;
                 SceneSearchBox.Text = "";
+                _currentProjectPath = file.Path.LocalPath;
                 Scenes.Clear();
                 foreach (var scene in loadedScenes) Scenes.Add(scene);
                 RefreshFilteredScenes();
                 RefreshReferenceNames();
-                _currentProjectPath = file.Path.LocalPath;
                 RefreshProjectAssets();
                 SetProjectStatus($"Открыт: {_currentProjectPath}", isError: false);
                 UpdateConnectionLine();
@@ -1700,12 +1753,13 @@ namespace EngineEditor.Views
             if (ScenesListBox.SelectedItem is SceneModel selected && Scenes.Count > 1)
             {
                 string before = CaptureSceneSnapshot();
-                int index = Scenes.IndexOf(selected);
+                int filteredIndex = _filteredScenes.IndexOf(selected);
                 Scenes.Remove(selected);
                 RemoveReferencesToScene(selected);
                 RecordUndoSnapshot(before);
                 RefreshFilteredScenes();
-                ScenesListBox.SelectedIndex = Math.Max(0, index - 1);
+                if (_filteredScenes.Count > 0 && filteredIndex >= 0)
+                    ScenesListBox.SelectedIndex = Math.Clamp(filteredIndex - 1, 0, _filteredScenes.Count - 1);
                 UpdateConnectionLine();
             }
         }
@@ -1740,8 +1794,10 @@ namespace EngineEditor.Views
         private void OnSceneSelectionChanged(object? sender, SelectionChangedEventArgs e)
         {
             UpdateSelectedSceneDiagnostics();
-            if (ScenesListBox.SelectedItem is SceneModel selected)
+            if (!_suppressSelectionEngineUpdate && ScenesListBox.SelectedItem is SceneModel selected)
             {
+                if (_isEngineRunning)
+                    _activeRuntimeScene = selected;
                 TriggerEngineUpdate(musicChanged: true);
             }
         }
@@ -1793,7 +1849,14 @@ namespace EngineEditor.Views
         private void TriggerEngineUpdate(bool musicChanged = false)
         {
             if (!_isEngineRunning || ScenesListBox.SelectedItem is not SceneModel selected) return;
-            SendSceneToEngine(selected, musicChanged);
+            try
+            {
+                SendSceneToEngine(selected, musicChanged);
+            }
+            catch (InvalidOperationException ex)
+            {
+                SetProjectStatus(ex.Message, isError: true);
+            }
         }
 
         private sealed record RuntimeSceneUpdate(
@@ -1865,6 +1928,8 @@ namespace EngineEditor.Views
 
         private static string ResolveLuaAssetPath(string projectPath, string assetPath)
         {
+            if (string.IsNullOrWhiteSpace(assetPath))
+                throw new InvalidOperationException("Lua media path cannot be empty.");
             if (Path.IsPathRooted(assetPath))
                 throw new InvalidOperationException("Lua media paths must be relative to the project.");
 
@@ -1923,7 +1988,7 @@ namespace EngineEditor.Views
 
         public void OnStartEngineClick(object? sender, RoutedEventArgs e)
         {
-            if (_isEngineRunning) return;
+            if (_isEngineRunning || _engineThread?.IsAlive == true) return;
             if (!_nativeEngineAvailable)
             {
                 string message = "Не удалось запустить preview: EngineCore.dll или её зависимости отсутствуют. Соберите и разместите нативное ядро рядом с редактором.";
@@ -1967,6 +2032,7 @@ namespace EngineEditor.Views
                 && !_seenDialogueSceneIds.Add(selected.Id);
             if (initialSceneWasSeen)
                 initialScene = initialScene with { WasSeen = true };
+            _activeRuntimeScene = selected;
             _isEngineRunning = true;
 
             Thread engineThread = new Thread(() =>
@@ -1978,7 +2044,10 @@ namespace EngineEditor.Views
                     Engine.SetFontSize(initialFontSize);
                     TrySetTextRevealSpeed(textRevealSpeed);
                     Engine.SetGameUiState(_gameUiState);
-                    ApplySceneToEngine(initialScene, playMusic: true, recordHistory: false);
+                    if (selected.NodeType is "Action" or "Condition")
+                        Dispatcher.UIThread.Post(() => NavigateToScene(selected));
+                    else
+                        ApplySceneToEngine(initialScene, playMusic: true, recordHistory: false);
 
                     Stopwatch stopwatch = new Stopwatch();
                     stopwatch.Start();
@@ -2020,12 +2089,15 @@ namespace EngineEditor.Views
                 {
                     Engine.CloseEngine();
                     _isEngineRunning = false;
+                    _activeRuntimeScene = null;
+                    _engineThread = null;
                     while (_runtimeActions.TryDequeue(out _)) { }
                     if (_isPlayerMode && !runtimeFailed)
                         Dispatcher.UIThread.Post(Close);
                 }
             });
 
+            _engineThread = engineThread;
             engineThread.IsBackground = true;
             if (OperatingSystem.IsWindows()) engineThread.SetApartmentState(ApartmentState.STA);
             engineThread.Start();

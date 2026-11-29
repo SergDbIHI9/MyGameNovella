@@ -64,8 +64,13 @@ namespace EngineEditor.Models
             _ = script.LoadString(source);
         }
 
-        private double GetVariable(string name) =>
-            _variables.TryGetValue(name, out float value) ? value : 0d;
+        private double GetVariable(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                throw new ScriptRuntimeException("Variable name cannot be empty.");
+
+            return _variables.TryGetValue(name, out float value) ? value : 0d;
+        }
 
         private void SetVariable(string name, double value)
         {

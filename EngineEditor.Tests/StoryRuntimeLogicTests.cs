@@ -268,4 +268,42 @@ public sealed class StoryRuntimeLogicTests
 
         Assert.Contains(errors, issue => issue.Message.Contains("путь к ресурсу должен быть относительным", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void NullConditionFieldsAndVariableCommandsThrowExpectedFormatExceptions()
+    {
+        var scene = new SceneModel
+        {
+            Name = "NullCondition",
+            NodeType = "Condition",
+            ConditionVariable = null!,
+            ConditionOperator = null!,
+            ConditionValue = "0"
+        };
+        var variables = new Dictionary<string, float>();
+
+        Assert.Throws<FormatException>(() => StoryRuntimeLogic.EvaluateCondition(scene, variables));
+        Assert.Throws<FormatException>(() => StoryRuntimeLogic.ApplyVariableCommand(null!, variables));
+        Assert.NotEmpty(StoryProjectValidator.Validate(new[] { scene }));
+    }
+
+    [Fact]
+    public void EditorSceneSearchHandlesNullSceneNameSafely()
+    {
+        var scene = new SceneModel { Name = null!, Text = "Hello world" };
+
+        Assert.True(EditorSceneSearch.Matches(scene, "hello"));
+        Assert.False(EditorSceneSearch.Matches(scene, "missing"));
+    }
+
+    [Fact]
+    public void LuaGetVarRejectsNilVariableNameWithScriptRuntimeException()
+    {
+        var runner = new LuaScriptRunner(
+            new Dictionary<string, float>(),
+            _ => { }, _ => { }, () => { }, () => { },
+            _ => { }, _ => { }, _ => { }, _ => { }, _ => { });
+
+        Assert.Throws<MoonSharp.Interpreter.ScriptRuntimeException>(() => runner.Execute("return get_var(nil)"));
+    }
 }

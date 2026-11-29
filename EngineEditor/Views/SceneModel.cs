@@ -27,6 +27,11 @@ namespace EngineEditor.Models
         private string _targetSceneIfFalseId = "";
         private string _systemCommand = "";
         private string _luaScript = "";
+        private string _conditionVariable = "";
+        private string _conditionOperator = "==";
+        private string _conditionValue = "";
+        private string _targetSceneIfTrue = "";
+        private string _targetSceneIfFalse = "";
 
         public string Id { get; set; } = Guid.NewGuid().ToString(); // Уникальный ID нода
 
@@ -37,12 +42,12 @@ namespace EngineEditor.Models
         }
 
 
-// Тип анимации появления (None, FadeIn, SlideLeft, SlideRight, Bounce)
-public string CharacterAnimation
-{
-    get => _characterAnimation;
-    set { _characterAnimation = value; OnPropertyChanged(); }
-}
+        // Тип анимации появления (None, FadeIn, SlideLeft, SlideRight, Bounce)
+        public string CharacterAnimation
+        {
+            get => _characterAnimation;
+            set { _characterAnimation = value; OnPropertyChanged(); }
+        }
         public string CharacterName
         {
             get => _characterName;
@@ -64,19 +69,39 @@ public string CharacterAnimation
         // --- ПОЛЯ ДЛЯ УЗЛА УСЛОВИЯ (CONDITION) ---
 
         // Название переменной (например, "Money")
-        public string ConditionVariable { get; set; } = "";
+        public string ConditionVariable
+        {
+            get => _conditionVariable;
+            set { _conditionVariable = value; OnPropertyChanged(); }
+        }
 
         // Оператор сравнения (==, >, <, >=, <=, !=)
-        public string ConditionOperator { get; set; } = "==";
+        public string ConditionOperator
+        {
+            get => _conditionOperator;
+            set { _conditionOperator = value; OnPropertyChanged(); }
+        }
 
         // Значение для сравнения (например, "100")
-        public string ConditionValue { get; set; } = "";
+        public string ConditionValue
+        {
+            get => _conditionValue;
+            set { _conditionValue = value; OnPropertyChanged(); }
+        }
 
         // Куда идти, если условие ВЫПОЛНИЛОСЬ
-        public string TargetSceneIfTrue { get; set; } = "";
+        public string TargetSceneIfTrue
+        {
+            get => _targetSceneIfTrue;
+            set { _targetSceneIfTrue = value; OnPropertyChanged(); }
+        }
 
         // Куда идти, если условие НЕ ВЫПОЛНИЛОСЬ
-        public string TargetSceneIfFalse { get; set; } = "";
+        public string TargetSceneIfFalse
+        {
+            get => _targetSceneIfFalse;
+            set { _targetSceneIfFalse = value; OnPropertyChanged(); }
+        }
 
         public string TargetSceneIfTrueId { get => _targetSceneIfTrueId; set { _targetSceneIfTrueId = value; OnPropertyChanged(); } }
         public string TargetSceneIfFalseId { get => _targetSceneIfFalseId; set { _targetSceneIfFalseId = value; OnPropertyChanged(); } }

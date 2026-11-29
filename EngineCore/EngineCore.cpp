@@ -11,6 +11,7 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <random>
 #include <stdexcept>
 
 #define EXPORT extern "C" __declspec(dllexport)
@@ -163,13 +164,13 @@ static std::vector<sf::String> WrapText(const sf::String &text, const sf::Font &
         if (!candidate.isEmpty()) candidate += U' ';
         candidate += word;
 
-        if (MeasureText(font, candidate, characterSize) <= maxWidth || line.isEmpty()) {
-            if (MeasureText(font, candidate, characterSize) <= maxWidth) {
-                line = candidate;
-                word.clear();
-                return;
-            }
-        } else {
+        if (MeasureText(font, candidate, characterSize) <= maxWidth) {
+            line = candidate;
+            word.clear();
+            return;
+        }
+
+        if (!line.isEmpty()) {
             lines.push_back(line);
             line.clear();
             if (lines.size() >= maxLines) {
@@ -296,9 +297,10 @@ static std::vector<ChoiceLayout> GetChoiceLayouts(float width, const UiRect &dia
     std::vector<ChoiceLayout> layouts;
     if (g_choices.empty()) return layouts;
 
-    const float gap = 8.0f;
-    const float top = 20.0f;
-    const float availableHeight = std::max(40.0f, dialogueBounds.top - top - 16.0f);
+    constexpr float gap = 10.0f;
+    constexpr float minTop = 70.0f; // Below the top toolbar (y=18, height=36) + padding
+    const float maxBottom = std::max(minTop + 40.0f, dialogueBounds.top - 16.0f);
+    const float availableHeight = std::max(40.0f, maxBottom - minTop);
     const float rowLimit = std::max(34.0f,
         (availableHeight - gap * static_cast<float>(g_choices.size() - 1)) /
         static_cast<float>(g_choices.size()));
@@ -308,8 +310,9 @@ static std::vector<ChoiceLayout> GetChoiceLayouts(float width, const UiRect &dia
     const float lineHeight = std::max(15.0f, static_cast<float>(textSize) * 1.3f);
     const std::size_t maxLines = static_cast<std::size_t>(
         std::max(1.0f, std::floor((rowLimit - 18.0f) / lineHeight)));
-    float y = top;
 
+    float totalHeight = 0.0f;
+    layouts.reserve(g_choices.size());
     for (const auto &choice : g_choices) {
         ChoiceLayout layout;
         if (g_font) {
@@ -318,9 +321,16 @@ static std::vector<ChoiceLayout> GetChoiceLayouts(float width, const UiRect &dia
         }
         const float contentHeight = std::max(1.0f, static_cast<float>(layout.lines.size())) * lineHeight;
         const float buttonHeight = std::min(rowLimit, std::max(42.0f, contentHeight + 18.0f));
-        layout.bounds = {buttonX, y, buttonWidth, buttonHeight};
-        layouts.push_back(layout);
-        y += buttonHeight + gap;
+        layout.bounds = {buttonX, 0.0f, buttonWidth, buttonHeight};
+        totalHeight += buttonHeight;
+        layouts.push_back(std::move(layout));
+    }
+
+    totalHeight += gap * static_cast<float>(layouts.size() - 1);
+    float y = minTop + std::max(0.0f, (availableHeight - totalHeight) * 0.5f);
+    for (auto &layout : layouts) {
+        layout.bounds.top = y;
+        y += layout.bounds.height + gap;
     }
     return layouts;
 }
@@ -554,10 +564,10 @@ EXPORT void AddDialogueHistory(const char *speaker, const char *text)
 EXPORT void UpdateChoices(const char *c1, const char *c2, const char *c3, const char *c4)
 {
     g_choices.clear();
-    if (c1 && std::string(c1).length() > 0) g_choices.push_back(c1);
-    if (c2 && std::string(c2).length() > 0) g_choices.push_back(c2);
-    if (c3 && std::string(c3).length() > 0) g_choices.push_back(c3);
-    if (c4 && std::string(c4).length() > 0) g_choices.push_back(c4);
+    if (c1 && c1[0] != '\0') g_choices.push_back(c1);
+    if (c2 && c2[0] != '\0') g_choices.push_back(c2);
+    if (c3 && c3[0] != '\0') g_choices.push_back(c3);
+    if (c4 && c4[0] != '\0') g_choices.push_back(c4);
 }
 
 EXPORT void ShakeScreen(float duration, float intensity)
@@ -853,11 +863,12 @@ EXPORT bool TickEngine(float deltaTime)
 
     sf::View activeView = g_uiView;
 
-    if (g_shakeTimer > 0.0f) {
-        float offsetX = ((rand() % 100) / 100.0f - 0.5f) * 2.0f * g_shakeIntensity;
-        float offsetY = ((rand() % 100) / 100.0f - 0.5f) * 2.0f * g_shakeIntensity;
-        float factor = g_shakeTimer / g_shakeDuration;
-        activeView.move({offsetX * factor, offsetY * factor}); 
+    if (g_shakeTimer > 0.0f && g_shakeDuration > 0.0f) {
+        thread_local std::mt19937 rng{std::random_device{}()};
+        std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
+        const float factor = g_shakeTimer / g_shakeDuration;
+        activeView.move({dist(rng) * g_shakeIntensity * factor,
+                         dist(rng) * g_shakeIntensity * factor});
     }
     g_window->setView(activeView);
 
@@ -1088,15 +1099,12 @@ EXPORT bool TickEngine(float deltaTime)
         }
     }
 
-    if (g_flashTimer > 0.0f) {
-        sf::RectangleShape flashOverlay({static_cast<float>(g_window->getSize().x), 
-                                         static_cast<float>(g_window->getSize().y)});
-        float alphaFactor = g_flashTimer / g_flashDuration;
+    if (g_flashTimer > 0.0f && g_flashDuration > 0.0f) {
+        sf::RectangleShape flashOverlay({width, height});
+        const float alphaFactor = std::clamp(g_flashTimer / g_flashDuration, 0.0f, 1.0f);
         sf::Color currentColor = g_flashColor;
-        currentColor.a = static_cast<std::uint8_t>(255 * alphaFactor);
+        currentColor.a = static_cast<std::uint8_t>(255.0f * alphaFactor);
         flashOverlay.setFillColor(currentColor);
-
-        g_window->setView(g_uiView);
         g_window->draw(flashOverlay);
     }
 

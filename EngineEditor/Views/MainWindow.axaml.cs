@@ -1979,7 +1979,6 @@ namespace EngineEditor.Views
                     TrySetTextRevealSpeed(textRevealSpeed);
                     Engine.SetGameUiState(_gameUiState);
                     ApplySceneToEngine(initialScene, playMusic: true, recordHistory: false);
-                    Dispatcher.UIThread.Post(() => NavigateToScene(selected));
 
                     Stopwatch stopwatch = new Stopwatch();
                     stopwatch.Start();

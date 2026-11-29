@@ -40,6 +40,7 @@ static bool g_currentSceneSeen = false;
 static bool g_currentSceneIsChoice = false;
 static float g_skipAdvanceTimer = 0.0f;
 static bool g_skipAdvanceRequested = false;
+static float g_uiClockTime = 0.0f;
 static std::array<std::string, 6> g_saveSlotDescriptions;
 static std::array<bool, 6> g_saveSlotExists{};
 
@@ -271,25 +272,77 @@ static void DrawLabel(sf::RenderWindow &window, const std::string &label,
     window.draw(text);
 }
 
+static sf::ConvexShape MakeRoundedRect(const UiRect &bounds, float radius, std::size_t cornerPoints = 6)
+{
+    const float clampedRadius = std::min(radius, std::min(bounds.width, bounds.height) * 0.5f);
+    sf::ConvexShape shape(cornerPoints * 4);
+    constexpr float pi = 3.14159265f;
+
+    const std::array<sf::Vector2f, 4> centers = {{
+        {bounds.left + bounds.width - clampedRadius, bounds.top + clampedRadius},
+        {bounds.left + bounds.width - clampedRadius, bounds.top + bounds.height - clampedRadius},
+        {bounds.left + clampedRadius, bounds.top + bounds.height - clampedRadius},
+        {bounds.left + clampedRadius, bounds.top + clampedRadius}
+    }};
+    const std::array<float, 4> startAngles = { -pi * 0.5f, 0.0f, pi * 0.5f, pi };
+
+    std::size_t pointIndex = 0;
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        for (std::size_t i = 0; i < cornerPoints; ++i) {
+            const float t = cornerPoints > 1
+                ? static_cast<float>(i) / static_cast<float>(cornerPoints - 1)
+                : 0.0f;
+            const float angle = startAngles[corner] + t * (pi * 0.5f);
+            shape.setPoint(pointIndex++, {
+                centers[corner].x + std::cos(angle) * clampedRadius,
+                centers[corner].y + std::sin(angle) * clampedRadius
+            });
+        }
+    }
+    return shape;
+}
+
+static void DrawStyledPanel(sf::RenderWindow &window, const UiRect &bounds, float radius,
+                            sf::Color fillColor, sf::Color outlineColor,
+                            float outlineThickness = 2.0f, float shadowOffsetY = 5.0f)
+{
+    if (shadowOffsetY > 0.0f) {
+        sf::ConvexShape shadow = MakeRoundedRect(
+            {bounds.left, bounds.top + shadowOffsetY, bounds.width, bounds.height}, radius);
+        shadow.setFillColor(sf::Color(38, 16, 30, 62));
+        window.draw(shadow);
+    }
+
+    sf::ConvexShape panel = MakeRoundedRect(bounds, radius);
+    panel.setFillColor(fillColor);
+    panel.setOutlineColor(outlineColor);
+    panel.setOutlineThickness(outlineThickness);
+    window.draw(panel);
+}
+
 static void DrawButton(sf::RenderWindow &window, const UiRect &bounds,
                        const std::string &label, bool hovered, bool active)
 {
-    sf::RectangleShape button({bounds.width, bounds.height});
-    button.setPosition({bounds.left, bounds.top});
-    button.setFillColor(active ? sf::Color(38, 77, 79, 245)
-                               : hovered ? sf::Color(43, 56, 74, 245)
-                                         : sf::Color(19, 27, 42, 228));
-    button.setOutlineColor(active ? sf::Color(105, 218, 197, 220)
-                                  : hovered ? sf::Color(115, 151, 174, 215)
-                                            : sf::Color(92, 112, 137, 175));
-    button.setOutlineThickness(1.0f);
-    window.draw(button);
+    const sf::Color fill = active
+        ? sf::Color(238, 128, 172, 244)
+        : hovered ? sf::Color(255, 220, 234, 246)
+                  : sf::Color(255, 244, 248, 224);
+    const sf::Color outline = active
+        ? sf::Color(255, 255, 255, 235)
+        : hovered ? sf::Color(229, 102, 150, 245)
+                  : sf::Color(238, 162, 192, 210);
+    DrawStyledPanel(window, bounds, 10.0f, fill, outline, hovered || active ? 2.0f : 1.5f, 2.5f);
 
-    const sf::String text = sf::String::fromUtf8(label.begin(), label.end());
-    const float textWidth = g_font ? MeasureText(*g_font, text, 11) : 0.0f;
-    DrawLabel(window, label, bounds.left + (bounds.width - textWidth) * 0.5f,
-              bounds.top + 11.0f, 11,
-              active || hovered ? sf::Color(239, 248, 246) : sf::Color(198, 209, 222));
+    if (!label.empty()) {
+        const sf::String text = sf::String::fromUtf8(label.begin(), label.end());
+        const float textWidth = g_font ? MeasureText(*g_font, text, 11) : 0.0f;
+        const sf::Color textColor = active
+            ? sf::Color::White
+            : hovered ? sf::Color(138, 42, 82)
+                      : sf::Color(86, 52, 72);
+        DrawLabel(window, label, bounds.left + (bounds.width - textWidth) * 0.5f,
+                  bounds.top + 10.5f, 11, textColor);
+    }
 }
 
 static std::vector<ChoiceLayout> GetChoiceLayouts(float width, const UiRect &dialogueBounds)
@@ -299,7 +352,8 @@ static std::vector<ChoiceLayout> GetChoiceLayouts(float width, const UiRect &dia
 
     constexpr float gap = 10.0f;
     constexpr float minTop = 70.0f; // Below the top toolbar (y=18, height=36) + padding
-    const float maxBottom = std::max(minTop + 40.0f, dialogueBounds.top - 16.0f);
+    const float nameplateReserve = g_characterName.empty() ? 16.0f : 44.0f;
+    const float maxBottom = std::max(minTop + 40.0f, dialogueBounds.top - nameplateReserve);
     const float availableHeight = std::max(40.0f, maxBottom - minTop);
     const float rowLimit = std::max(34.0f,
         (availableHeight - gap * static_cast<float>(g_choices.size() - 1)) /
@@ -445,6 +499,7 @@ static void ResetRuntimeSessionState()
     g_currentSceneIsChoice = false;
     g_skipAdvanceTimer = 0.0f;
     g_skipAdvanceRequested = false;
+    g_uiClockTime = 0.0f;
 
     g_isFadingOut = false;
     g_fadeTimer = 0.0f;
@@ -517,6 +572,7 @@ EXPORT void UpdateScene(const char *bgPath, const char *text, const char *charNa
     if (bgPath && std::string(bgPath).length() > 0) {
         g_bgTexture.emplace();
         if (g_bgTexture->loadFromFile(bgPath)) {
+            g_bgTexture->setSmooth(true);
             g_bgSprite.emplace(*g_bgTexture); 
         } else {
             g_bgSprite.reset();
@@ -535,10 +591,12 @@ EXPORT void UpdateScene(const char *bgPath, const char *text, const char *charNa
     g_characterName = charName ? charName : "";
     g_skipAdvanceTimer = 0.0f;
     g_skipAdvanceRequested = false;
+    g_uiClockTime = 0.0f;
 
     if (charSpritePath && std::string(charSpritePath).length() > 0) {
         g_charTexture.emplace();
         if (g_charTexture->loadFromFile(charSpritePath)) {
+            g_charTexture->setSmooth(true);
             g_charSprite.emplace(*g_charTexture);
             g_targetCharX = charX;
             g_targetCharY = charY;
@@ -560,6 +618,7 @@ EXPORT void SetPlaybackState(bool sceneSeen, bool isChoice)
     g_currentSceneIsChoice = isChoice;
     g_skipAdvanceTimer = 0.0f;
     g_skipAdvanceRequested = false;
+    g_uiClockTime = 0.0f;
 }
 
 EXPORT void SetGameUiState(int state)
@@ -754,6 +813,7 @@ EXPORT void StartMusicFadeOut(float durationSeconds)
 EXPORT bool TickEngine(float deltaTime)
 {
     if (!g_window || !g_window->isOpen()) return false;
+    g_uiClockTime += std::max(0.0f, deltaTime);
     const bool skipMode = (g_uiState & UI_SKIP_MODE) != 0 && g_currentSceneSeen;
     const bool autoMode = (g_uiState & UI_AUTO_MODE) != 0;
     const float revealSpeed = skipMode ? 10000.0f : g_textRevealSpeed;
@@ -911,9 +971,20 @@ EXPORT bool TickEngine(float deltaTime)
     }
     g_window->setView(activeView);
 
-    g_window->clear(sf::Color(12, 17, 30));
+    g_window->clear(sf::Color(24, 14, 24));
 
-    if (g_bgSprite) g_window->draw(*g_bgSprite);
+    if (g_bgSprite && g_bgTexture) {
+        const sf::Vector2u texSize = g_bgTexture->getSize();
+        if (texSize.x > 0 && texSize.y > 0) {
+            const float scale = std::max(width / static_cast<float>(texSize.x),
+                                         height / static_cast<float>(texSize.y));
+            g_bgSprite->setScale({scale, scale});
+            const float drawW = static_cast<float>(texSize.x) * scale;
+            const float drawH = static_cast<float>(texSize.y) * scale;
+            g_bgSprite->setPosition({(width - drawW) * 0.5f, (height - drawH) * 0.5f});
+        }
+        g_window->draw(*g_bgSprite);
+    }
     RenderCharacter(*g_window, g_targetCharX, g_targetCharY);
 
     // Keep interface geometry and pointer hit-testing stable while the scene shakes.
@@ -935,68 +1006,110 @@ EXPORT bool TickEngine(float deltaTime)
     }
 
     if (!dialogueHidden) {
-        const sf::Color panelFill(10, 15, 27, 232);
-        const sf::Color accent(93, 213, 204);
-        sf::RectangleShape dialoguePanel({dialogueBounds.width, dialogueBounds.height});
-        dialoguePanel.setPosition({dialogueBounds.left, dialogueBounds.top});
-        dialoguePanel.setFillColor(panelFill);
-        dialoguePanel.setOutlineColor(sf::Color(133, 165, 179, 195));
-        dialoguePanel.setOutlineThickness(1.0f);
-        g_window->draw(dialoguePanel);
+        // DDLC-inspired cream-pink dialogue panel with soft drop shadow and rounded corners
+        DrawStyledPanel(*g_window, dialogueBounds, 14.0f,
+                        sf::Color(255, 240, 246, 236),
+                        sf::Color(242, 148, 184, 245),
+                        2.5f, 6.0f);
 
-        sf::RectangleShape panelAccent({dialogueBounds.width, 3.0f});
-        panelAccent.setPosition({dialogueBounds.left, dialogueBounds.top});
-        panelAccent.setFillColor(accent);
-        g_window->draw(panelAccent);
+        // Subtle inner white border accent
+        DrawStyledPanel(*g_window,
+                        {dialogueBounds.left + 5.0f, dialogueBounds.top + 5.0f,
+                         dialogueBounds.width - 10.0f, dialogueBounds.height - 10.0f},
+                        10.0f,
+                        sf::Color(255, 255, 255, 0),
+                        sf::Color(255, 255, 255, 165),
+                        1.0f, 0.0f);
 
         if (g_font) {
             const unsigned int dialogueSize = static_cast<unsigned int>(std::clamp(g_fontSize, 12, 25));
             const unsigned int nameSize = static_cast<unsigned int>(std::clamp(g_fontSize + 4, 14, 29));
-            const float contentLeft = dialogueBounds.left + 28.0f;
-            const float contentWidth = dialogueBounds.width - 56.0f;
-            const sf::String name = sf::String::fromUtf8(g_characterName.begin(), g_characterName.end());
-            float textTop = dialogueBounds.top + 23.0f;
+            const float contentLeft = dialogueBounds.left + 30.0f;
+            const float contentWidth = dialogueBounds.width - 60.0f;
 
+            // Floating Nameplate above the top-left corner of the dialogue box
             if (!g_characterName.empty()) {
+                const sf::String name = sf::String::fromUtf8(g_characterName.begin(), g_characterName.end());
+                const float nameTextWidth = MeasureText(*g_font, name, nameSize);
+                const float nameBoxWidth = std::clamp(nameTextWidth + 44.0f, 140.0f, dialogueBounds.width * 0.65f);
+                const float nameBoxHeight = static_cast<float>(nameSize) + 18.0f;
+                const UiRect nameBox{
+                    dialogueBounds.left + 26.0f,
+                    dialogueBounds.top - nameBoxHeight + 8.0f,
+                    nameBoxWidth,
+                    nameBoxHeight
+                };
+
+                DrawStyledPanel(*g_window, nameBox, 11.0f,
+                                sf::Color(244, 142, 180, 246),
+                                sf::Color(255, 255, 255, 235),
+                                2.0f, 3.5f);
+
+                sf::Text nameShadow(*g_font, name, nameSize);
+                nameShadow.setPosition({nameBox.left + 22.0f + 1.5f, nameBox.top + 7.5f + 1.5f});
+                nameShadow.setFillColor(sf::Color(154, 52, 92, 185));
+                g_window->draw(nameShadow);
+
                 sf::Text nameText(*g_font, name, nameSize);
-                nameText.setPosition({contentLeft, textTop});
-                nameText.setFillColor(sf::Color(246, 207, 128));
+                nameText.setPosition({nameBox.left + 22.0f, nameBox.top + 7.5f});
+                nameText.setFillColor(sf::Color::White);
                 g_window->draw(nameText);
-                textTop += static_cast<float>(nameSize) * 1.65f;
             }
 
+            const float textTop = dialogueBounds.top + 26.0f;
             sf::String dialogue;
             const std::size_t visibleCharacters = std::min(
                 g_dialogUnicode.getSize(),
                 static_cast<std::size_t>(std::max(0.0f, g_revealedCharacters)));
             for (std::size_t index = 0; index < visibleCharacters; ++index)
                 dialogue += g_dialogUnicode[index];
-            const float lineHeight = std::max(17.0f, static_cast<float>(dialogueSize) * 1.4f);
+            const float lineHeight = std::max(17.0f, static_cast<float>(dialogueSize) * 1.42f);
             const std::size_t maxDialogueLines = static_cast<std::size_t>(
                 std::max(1.0f, std::floor((dialogueBounds.top + dialogueBounds.height -
-                                          textTop - 24.0f) / lineHeight)));
+                                          textTop - 28.0f) / lineHeight)));
             const auto dialogueLines = WrapText(dialogue, *g_font, dialogueSize,
                                                 contentWidth, maxDialogueLines);
             for (std::size_t i = 0; i < dialogueLines.size(); ++i) {
+                const float lineY = textTop + static_cast<float>(i) * lineHeight;
+                sf::Text lineShadow(*g_font, dialogueLines[i], dialogueSize);
+                lineShadow.setPosition({contentLeft + 1.0f, lineY + 1.0f});
+                lineShadow.setFillColor(sf::Color(255, 255, 255, 190));
+                g_window->draw(lineShadow);
+
                 sf::Text line(*g_font, dialogueLines[i], dialogueSize);
-                line.setPosition({contentLeft, textTop + static_cast<float>(i) * lineHeight});
-                line.setFillColor(sf::Color(238, 242, 248));
+                line.setPosition({contentLeft, lineY});
+                line.setFillColor(sf::Color(68, 42, 58));
                 g_window->draw(line);
             }
 
             const float progress = g_dialogUnicode.getSize() == 0 ? 1.0f :
                 std::clamp(g_revealedCharacters / static_cast<float>(g_dialogUnicode.getSize()), 0.0f, 1.0f);
-            const float progressWidth = (dialogueBounds.width - 2.0f) * progress;
-            sf::RectangleShape progressTrack({dialogueBounds.width - 2.0f, 2.0f});
-            progressTrack.setPosition({dialogueBounds.left + 1.0f,
-                                       dialogueBounds.top + dialogueBounds.height - 3.0f});
-            progressTrack.setFillColor(sf::Color(49, 59, 72, 220));
+            const float trackLeft = dialogueBounds.left + 16.0f;
+            const float trackWidth = std::max(0.0f, dialogueBounds.width - 32.0f);
+            const float trackY = dialogueBounds.top + dialogueBounds.height - 10.0f;
+            sf::RectangleShape progressTrack({trackWidth, 3.0f});
+            progressTrack.setPosition({trackLeft, trackY});
+            progressTrack.setFillColor(sf::Color(240, 200, 218, 170));
             g_window->draw(progressTrack);
-            sf::RectangleShape progressFill({progressWidth, 2.0f});
-            progressFill.setPosition({dialogueBounds.left + 1.0f,
-                                      dialogueBounds.top + dialogueBounds.height - 3.0f});
-            progressFill.setFillColor(sf::Color(93, 213, 204, 240));
+            sf::RectangleShape progressFill({trackWidth * progress, 3.0f});
+            progressFill.setPosition({trackLeft, trackY});
+            progressFill.setFillColor(sf::Color(236, 118, 164, 235));
             g_window->draw(progressFill);
+
+            // Bouncing next-page indicator when text reveal is complete
+            if (progress >= 1.0f && !g_currentSceneIsChoice) {
+                const float bounce = std::sin(g_uiClockTime * 6.0f) * 3.0f;
+                const float triX = dialogueBounds.left + dialogueBounds.width - 30.0f;
+                const float triY = dialogueBounds.top + dialogueBounds.height - 26.0f + bounce;
+                sf::ConvexShape indicator(3);
+                indicator.setPoint(0, {triX - 7.0f, triY - 5.0f});
+                indicator.setPoint(1, {triX + 7.0f, triY - 5.0f});
+                indicator.setPoint(2, {triX, triY + 5.0f});
+                indicator.setFillColor(sf::Color(232, 98, 148, 240));
+                indicator.setOutlineColor(sf::Color(255, 255, 255, 210));
+                indicator.setOutlineThickness(1.0f);
+                g_window->draw(indicator);
+            }
         }
     }
 
@@ -1004,20 +1117,24 @@ EXPORT bool TickEngine(float deltaTime)
         if (dialogueHidden || historyOpen)
             break;
         const bool hovered = layout.bounds.contains(mouseX, mouseY);
-        sf::RectangleShape button({layout.bounds.width, layout.bounds.height});
-        button.setPosition({layout.bounds.left, layout.bounds.top});
-        button.setFillColor(hovered ? sf::Color(35, 67, 82, 245)
-                                    : sf::Color(13, 20, 34, 238));
-        button.setOutlineColor(hovered ? sf::Color(93, 213, 204)
-                                       : sf::Color(111, 145, 169, 190));
-        button.setOutlineThickness(hovered ? 2.0f : 1.0f);
-        g_window->draw(button);
+        const sf::Color fill = hovered
+            ? sf::Color(255, 214, 230, 248)
+            : sf::Color(255, 242, 247, 238);
+        const sf::Color outline = hovered
+            ? sf::Color(229, 98, 148, 250)
+            : sf::Color(240, 158, 188, 225);
+        DrawStyledPanel(*g_window, layout.bounds, 12.0f, fill, outline, hovered ? 2.5f : 2.0f, 4.0f);
 
-        sf::RectangleShape choiceAccent({3.0f, layout.bounds.height});
-        choiceAccent.setPosition({layout.bounds.left, layout.bounds.top});
-        choiceAccent.setFillColor(hovered ? sf::Color(246, 207, 128)
-                                          : sf::Color(93, 213, 204));
-        g_window->draw(choiceAccent);
+        if (hovered) {
+            sf::ConvexShape arrow(3);
+            const float arrowY = layout.bounds.top + layout.bounds.height * 0.5f;
+            const float arrowX = layout.bounds.left + 15.0f;
+            arrow.setPoint(0, {arrowX - 4.0f, arrowY - 5.0f});
+            arrow.setPoint(1, {arrowX - 4.0f, arrowY + 5.0f});
+            arrow.setPoint(2, {arrowX + 4.0f, arrowY});
+            arrow.setFillColor(sf::Color(224, 88, 140));
+            g_window->draw(arrow);
+        }
 
         if (g_font) {
             const unsigned int choiceSize = static_cast<unsigned int>(
@@ -1027,8 +1144,8 @@ EXPORT bool TickEngine(float deltaTime)
             float lineY = layout.bounds.top + (layout.bounds.height - textHeight) * 0.5f;
             for (const auto &wrappedLine : layout.lines) {
                 sf::Text choiceText(*g_font, wrappedLine, choiceSize);
-                choiceText.setPosition({layout.bounds.left + 22.0f, lineY});
-                choiceText.setFillColor(sf::Color(240, 245, 250));
+                choiceText.setPosition({layout.bounds.left + 28.0f, lineY});
+                choiceText.setFillColor(hovered ? sf::Color(118, 32, 68) : sf::Color(72, 44, 60));
                 g_window->draw(choiceText);
                 lineY += lineHeight;
             }
@@ -1037,7 +1154,7 @@ EXPORT bool TickEngine(float deltaTime)
 
     if (historyOpen) {
         sf::RectangleShape backdrop({width, height});
-        backdrop.setFillColor(sf::Color(4, 8, 16, 220));
+        backdrop.setFillColor(sf::Color(26, 12, 22, 180));
         g_window->draw(backdrop);
 
         const float panelWidth = std::min(780.0f, width - 64.0f);
@@ -1045,17 +1162,15 @@ EXPORT bool TickEngine(float deltaTime)
         const UiRect historyPanel{(width - panelWidth) * 0.5f,
                                   (height - panelHeight) * 0.5f,
                                   panelWidth, panelHeight};
-        sf::RectangleShape panel({historyPanel.width, historyPanel.height});
-        panel.setPosition({historyPanel.left, historyPanel.top});
-        panel.setFillColor(sf::Color(13, 20, 34, 252));
-        panel.setOutlineColor(sf::Color(102, 146, 158, 230));
-        panel.setOutlineThickness(1.0f);
-        g_window->draw(panel);
+        DrawStyledPanel(*g_window, historyPanel, 16.0f,
+                        sf::Color(255, 242, 247, 248),
+                        sf::Color(240, 148, 184, 245),
+                        2.5f, 8.0f);
         DrawLabel(*g_window, "STORY HISTORY", historyPanel.left + 28.0f,
-                  historyPanel.top + 22.0f, 22, sf::Color(239, 244, 250));
+                  historyPanel.top + 22.0f, 22, sf::Color(214, 78, 130));
         DrawLabel(*g_window, "ESC  /  click outside to close",
                   historyPanel.left + 28.0f, historyPanel.top + 56.0f, 12,
-                  sf::Color(145, 161, 178));
+                  sf::Color(142, 98, 120));
 
         if (g_font && panelHeight > 130.0f) {
             float y = historyPanel.top + 94.0f;
@@ -1070,7 +1185,7 @@ EXPORT bool TickEngine(float deltaTime)
                     ? std::string{} : iterator->substr(separator + 1);
                 DrawLabel(*g_window, speaker.empty() ? "NARRATION" : speaker,
                           historyPanel.left + 28.0f, y, 13,
-                          sf::Color(246, 207, 128));
+                          sf::Color(220, 88, 138));
                 y += 21.0f;
                 const sf::String historyText = sf::String::fromUtf8(line.begin(), line.end());
                 const auto lines = WrapText(historyText, *g_font, 14,
@@ -1078,7 +1193,7 @@ EXPORT bool TickEngine(float deltaTime)
                 for (const auto &wrappedLine : lines) {
                     sf::Text entry(*g_font, wrappedLine, 14);
                     entry.setPosition({historyPanel.left + 28.0f, y});
-                    entry.setFillColor(sf::Color(220, 228, 238));
+                    entry.setFillColor(sf::Color(70, 44, 58));
                     g_window->draw(entry);
                     y += 20.0f;
                 }
@@ -1089,22 +1204,20 @@ EXPORT bool TickEngine(float deltaTime)
 
     if (g_saveMenuMode != 0) {
         sf::RectangleShape backdrop({width, height});
-        backdrop.setFillColor(sf::Color(4, 8, 16, 224));
+        backdrop.setFillColor(sf::Color(26, 12, 22, 186));
         g_window->draw(backdrop);
 
         const UiRect panelBounds = GetSaveSlotPanel(width, height);
-        sf::RectangleShape panel({panelBounds.width, panelBounds.height});
-        panel.setPosition({panelBounds.left, panelBounds.top});
-        panel.setFillColor(sf::Color(13, 20, 34, 252));
-        panel.setOutlineColor(sf::Color(102, 146, 158, 235));
-        panel.setOutlineThickness(1.0f);
-        g_window->draw(panel);
+        DrawStyledPanel(*g_window, panelBounds, 16.0f,
+                        sf::Color(255, 242, 247, 250),
+                        sf::Color(240, 148, 184, 245),
+                        2.5f, 8.0f);
         DrawLabel(*g_window, g_saveMenuMode == 1 ? "SAVE GAME" : "LOAD GAME",
                   panelBounds.left + 26.0f, panelBounds.top + 24.0f,
-                  22, sf::Color(239, 244, 250));
+                  22, sf::Color(214, 78, 130));
         DrawLabel(*g_window, "Choose a slot  |  F5 quick save  |  F9 quick load  |  ESC close",
                   panelBounds.left + 26.0f, panelBounds.top + 58.0f,
-                  12, sf::Color(145, 161, 178));
+                  12, sf::Color(142, 98, 120));
         DrawButton(*g_window,
                    {panelBounds.left + panelBounds.width - 104.0f,
                     panelBounds.top + 24.0f, 80.0f, 34.0f},
@@ -1116,7 +1229,7 @@ EXPORT bool TickEngine(float deltaTime)
             DrawButton(*g_window, bounds, "", hovered, false);
             DrawLabel(*g_window, "SLOT " + std::to_string(slot + 1),
                       bounds.left + 14.0f, bounds.top + 12.0f,
-                      13, sf::Color(110, 218, 198));
+                      13, sf::Color(220, 88, 138));
             const std::string fallback = g_saveMenuMode == 1
                 ? "Empty slot - click to save"
                 : "Empty slot";
@@ -1131,7 +1244,7 @@ EXPORT bool TickEngine(float deltaTime)
                     sf::Text line(*g_font, lines[lineIndex], 12);
                     line.setPosition({bounds.left + 14.0f,
                                       bounds.top + 38.0f + lineIndex * 17.0f});
-                    line.setFillColor(sf::Color(211, 221, 232));
+                    line.setFillColor(sf::Color(78, 50, 66));
                     g_window->draw(line);
                 }
             }

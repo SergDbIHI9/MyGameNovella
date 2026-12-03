@@ -41,6 +41,7 @@ static bool g_currentSceneIsChoice = false;
 static float g_skipAdvanceTimer = 0.0f;
 static bool g_skipAdvanceRequested = false;
 static float g_uiClockTime = 0.0f;
+static std::string g_pendingScreenshotPath;
 static std::array<std::string, 6> g_saveSlotDescriptions;
 static std::array<bool, 6> g_saveSlotExists{};
 
@@ -517,6 +518,7 @@ static void ResetRuntimeSessionState()
     g_skipAdvanceTimer = 0.0f;
     g_skipAdvanceRequested = false;
     g_uiClockTime = 0.0f;
+    g_pendingScreenshotPath.clear();
 
     g_isFadingOut = false;
     g_fadeTimer = 0.0f;
@@ -609,6 +611,7 @@ EXPORT void UpdateScene(const char *bgPath, const char *text, const char *charNa
     g_skipAdvanceTimer = 0.0f;
     g_skipAdvanceRequested = false;
     g_uiClockTime = 0.0f;
+    g_pendingScreenshotPath.clear();
 
     if (charSpritePath && std::string(charSpritePath).length() > 0) {
         g_charTexture.emplace();
@@ -636,6 +639,7 @@ EXPORT void SetPlaybackState(bool sceneSeen, bool isChoice)
     g_skipAdvanceTimer = 0.0f;
     g_skipAdvanceRequested = false;
     g_uiClockTime = 0.0f;
+    g_pendingScreenshotPath.clear();
 }
 
 EXPORT void SetGameUiState(int state)
@@ -718,6 +722,12 @@ EXPORT void SetWindowColors(const char *bgHex, const char *accentHex)
         g_customWindowAccentColor = parsedAccent;
     else
         g_customWindowAccentColor.reset();
+}
+
+EXPORT void CaptureScreenshot(const char *filePath)
+{
+    if (filePath && filePath[0] != '\0')
+        g_pendingScreenshotPath = filePath;
 }
 
 EXPORT void RegisterChoiceCallback(ChoiceCallbackFn callback) { g_choiceCallback = callback; }
@@ -1302,6 +1312,16 @@ EXPORT bool TickEngine(float deltaTime)
         currentColor.a = static_cast<std::uint8_t>(255.0f * alphaFactor);
         flashOverlay.setFillColor(currentColor);
         g_window->draw(flashOverlay);
+    }
+
+    if (!g_pendingScreenshotPath.empty()) {
+        sf::Texture screenshot;
+        if (screenshot.resize(g_window->getSize())) {
+            screenshot.update(*g_window);
+            if (!screenshot.copyToImage().saveToFile(g_pendingScreenshotPath))
+                SetLastError("Failed to save screenshot: " + g_pendingScreenshotPath);
+        }
+        g_pendingScreenshotPath.clear();
     }
 
     g_window->display();

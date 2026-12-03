@@ -26,6 +26,7 @@ namespace EngineEditor.Models
 
         public static List<SceneModel> Load(string json)
         {
+            json = (json ?? "").TrimStart('\uFEFF');
             using var parsed = JsonDocument.Parse(json);
             List<SceneModel>? scenes;
             var isLegacy = parsed.RootElement.ValueKind == JsonValueKind.Array;

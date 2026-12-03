@@ -195,6 +195,17 @@
                     <TextBlock Text="Цвет шапки (#hex)" Foreground="#aaa" FontSize="11"/>
                     <TextBox Text="{Binding HeaderColor, Mode=TwoWay}"/>
 
+                    <Grid ColumnDefinitions="*, 8, *">
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Цвет окна (#hex)" Foreground="#aaa" FontSize="11"/>
+                            <TextBox Text="{Binding WindowColor, Mode=TwoWay}" PlaceholderText="#14161B" LostFocus="OnAnyFieldChanged"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Акцент окна (#hex)" Foreground="#aaa" FontSize="11"/>
+                            <TextBox Text="{Binding WindowAccentColor, Mode=TwoWay}" PlaceholderText="#CC2A3E" LostFocus="OnAnyFieldChanged"/>
+                        </StackPanel>
+                    </Grid>
+
                     <TextBlock Text="Фон сцены (Background)" Foreground="#aaa" FontSize="11"/>
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                         <TextBox Grid.Column="0" Text="{Binding Background, Mode=TwoWay}"/>

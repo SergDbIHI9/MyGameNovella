@@ -901,6 +901,7 @@ namespace EngineEditor.Views
         private void OnAnyFieldChanged(object? sender, RoutedEventArgs e)
         {
             UpdateConnectionLine();
+            TriggerEngineUpdate(musicChanged: false);
         }
 
         private SceneModel? FindReferencedScene(string? id, string? name)
@@ -1873,7 +1874,9 @@ namespace EngineEditor.Views
             string? Choice4,
             string Music,
             string NodeType,
-            bool WasSeen);
+            bool WasSeen,
+            string WindowColor,
+            string WindowAccentColor);
 
         private RuntimeSceneUpdate CreateRuntimeSceneUpdate(SceneModel scene)
         {
@@ -1899,7 +1902,9 @@ namespace EngineEditor.Views
                 c4,
                 ResolveAssetPath(scene.Music),
                 scene.NodeType,
-                _seenDialogueSceneIds.Contains(scene.Id));
+                _seenDialogueSceneIds.Contains(scene.Id),
+                scene.WindowColor ?? "",
+                scene.WindowAccentColor ?? "");
         }
 
         private string ResolveAssetPath(string? assetPath)
@@ -1971,6 +1976,7 @@ namespace EngineEditor.Views
                 scene.CharacterX,
                 scene.CharacterY);
             Engine.SetCharacterAnimation(scene.CharacterAnimation);
+            TrySetWindowColors(scene.WindowColor, scene.WindowAccentColor);
             Engine.UpdateChoices(scene.Choice1, scene.Choice2, scene.Choice3, scene.Choice4);
             Engine.SetPlaybackState(scene.WasSeen, scene.NodeType == "Choice");
             if (recordHistory && scene.NodeType == "Dialogue")
@@ -1978,6 +1984,17 @@ namespace EngineEditor.Views
 
             if (playMusic && !string.IsNullOrEmpty(scene.Music))
                 Engine.PlayMusic(scene.Music);
+        }
+
+        private static void TrySetWindowColors(string windowColor, string accentColor)
+        {
+            try
+            {
+                Engine.SetWindowColors(windowColor, accentColor);
+            }
+            catch (EntryPointNotFoundException)
+            {
+            }
         }
 
         private void QueueRuntimeAction(Action action)

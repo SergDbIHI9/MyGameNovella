@@ -32,6 +32,8 @@ namespace EngineEditor.Models
         private string _conditionValue = "";
         private string _targetSceneIfTrue = "";
         private string _targetSceneIfFalse = "";
+        private string _windowColor = "";
+        private string _windowAccentColor = "";
 
         public string Id { get; set; } = Guid.NewGuid().ToString(); // Уникальный ID нода
 
@@ -65,6 +67,19 @@ namespace EngineEditor.Models
         {
             get => _headerColor;
             set { _headerColor = value; OnPropertyChanged(); }
+        }
+
+        // Индивидуальная расцветка диалогового окна для конкретной сцены (#RRGGBB или пусто = стандартная тема)
+        public string WindowColor
+        {
+            get => _windowColor;
+            set { _windowColor = value; OnPropertyChanged(); }
+        }
+
+        public string WindowAccentColor
+        {
+            get => _windowAccentColor;
+            set { _windowAccentColor = value; OnPropertyChanged(); }
         }
         // --- ПОЛЯ ДЛЯ УЗЛА УСЛОВИЯ (CONDITION) ---
 

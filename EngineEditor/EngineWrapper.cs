@@ -36,6 +36,11 @@ namespace EngineEditor
         [DllImport("EngineCore.dll", CallingConvention = CallingConvention.Cdecl)]
         public static extern void SetCharacterAnimation(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string animType);
+
+        [DllImport("EngineCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void SetWindowColors(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string? bgHex,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string? accentHex);
         
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate void ChoiceClickedCallback(int choiceIndex);

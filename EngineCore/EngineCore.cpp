@@ -55,6 +55,8 @@ static float g_shakeIntensity = 0.0f;
 static float g_flashTimer = 0.0f;
 static float g_flashDuration = 0.0f;
 static sf::Color g_flashColor = sf::Color::White;
+static std::optional<sf::Color> g_customWindowBgColor;
+static std::optional<sf::Color> g_customWindowAccentColor;
 
 static std::string g_currentAnimType = "None";
 static float g_animTimer = 0.0f;
@@ -321,16 +323,17 @@ static void DrawStyledPanel(sf::RenderWindow &window, const UiRect &bounds, floa
 }
 
 static void DrawButton(sf::RenderWindow &window, const UiRect &bounds,
-                       const std::string &label, bool hovered, bool active)
+                       const std::string &label, bool hovered, bool active,
+                       sf::Color accentColor = sf::Color(204, 42, 62))
 {
     const sf::Color fill = active
-        ? sf::Color(238, 128, 172, 244)
-        : hovered ? sf::Color(255, 220, 234, 246)
-                  : sf::Color(255, 244, 248, 224);
+        ? sf::Color(accentColor.r, accentColor.g, accentColor.b, 235)
+        : hovered ? sf::Color(46, 24, 30, 242)
+                  : sf::Color(24, 26, 32, 224);
     const sf::Color outline = active
-        ? sf::Color(255, 255, 255, 235)
-        : hovered ? sf::Color(229, 102, 150, 245)
-                  : sf::Color(238, 162, 192, 210);
+        ? sf::Color(245, 245, 248, 220)
+        : hovered ? sf::Color(accentColor.r, accentColor.g, accentColor.b, 245)
+                  : sf::Color(92, 96, 108, 195);
     DrawStyledPanel(window, bounds, 10.0f, fill, outline, hovered || active ? 2.0f : 1.5f, 2.5f);
 
     if (!label.empty()) {
@@ -338,8 +341,8 @@ static void DrawButton(sf::RenderWindow &window, const UiRect &bounds,
         const float textWidth = g_font ? MeasureText(*g_font, text, 11) : 0.0f;
         const sf::Color textColor = active
             ? sf::Color::White
-            : hovered ? sf::Color(138, 42, 82)
-                      : sf::Color(86, 52, 72);
+            : hovered ? sf::Color(255, 232, 236)
+                      : sf::Color(214, 218, 226);
         DrawLabel(window, label, bounds.left + (bounds.width - textWidth) * 0.5f,
                   bounds.top + 10.5f, 11, textColor);
     }
@@ -389,23 +392,35 @@ static std::vector<ChoiceLayout> GetChoiceLayouts(float width, const UiRect &dia
     return layouts;
 }
 
-static sf::Color HexToColor(const char *hex)
+static bool TryParseHexColor(const char *hex, sf::Color &outColor)
 {
-    if (!hex) return sf::Color::White;
+    if (!hex) return false;
     std::string s(hex);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(0, 1);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
     if (!s.empty() && s[0] == '#') s.erase(0, 1);
-    if (s.length() < 6) return sf::Color::White;
+    if (s.length() != 6 && s.length() != 8) return false;
 
     try {
         unsigned int r = std::stoul(s.substr(0, 2), nullptr, 16);
         unsigned int g = std::stoul(s.substr(2, 2), nullptr, 16);
         unsigned int b = std::stoul(s.substr(4, 2), nullptr, 16);
-        return sf::Color(static_cast<std::uint8_t>(r), 
-                         static_cast<std::uint8_t>(g), 
-                         static_cast<std::uint8_t>(b), 255);
+        unsigned int a = s.length() == 8 ? std::stoul(s.substr(6, 2), nullptr, 16) : 255u;
+        outColor = sf::Color(static_cast<std::uint8_t>(r),
+                             static_cast<std::uint8_t>(g),
+                             static_cast<std::uint8_t>(b),
+                             static_cast<std::uint8_t>(a));
+        return true;
     } catch (...) {
-        return sf::Color::White;
+        return false;
     }
+}
+
+static sf::Color HexToColor(const char *hex)
+{
+    sf::Color parsed = sf::Color::White;
+    TryParseHexColor(hex, parsed);
+    return parsed;
 }
 
 static void UpdateVFX(float dt)
@@ -491,6 +506,8 @@ static void ResetRuntimeSessionState()
     g_flashTimer = 0.0f;
     g_flashDuration = 0.0f;
     g_flashColor = sf::Color::White;
+    g_customWindowBgColor.reset();
+    g_customWindowAccentColor.reset();
     g_currentAnimType = "None";
     g_animTimer = 0.0f;
 
@@ -686,6 +703,21 @@ EXPORT void SetCharacterAnimation(const char *animType)
 {
     g_currentAnimType = animType ? animType : "None";
     g_animTimer = 0.0f; 
+}
+
+EXPORT void SetWindowColors(const char *bgHex, const char *accentHex)
+{
+    sf::Color parsedBg;
+    if (TryParseHexColor(bgHex, parsedBg))
+        g_customWindowBgColor = parsedBg;
+    else
+        g_customWindowBgColor.reset();
+
+    sf::Color parsedAccent;
+    if (TryParseHexColor(accentHex, parsedAccent))
+        g_customWindowAccentColor = parsedAccent;
+    else
+        g_customWindowAccentColor.reset();
 }
 
 EXPORT void RegisterChoiceCallback(ChoiceCallbackFn callback) { g_choiceCallback = callback; }
@@ -994,6 +1026,14 @@ EXPORT bool TickEngine(float deltaTime)
     const float mouseX = static_cast<float>(mousePosition.x);
     const float mouseY = static_cast<float>(mousePosition.y);
 
+    const sf::Color themeWindowBase = g_customWindowBgColor.value_or(sf::Color(20, 22, 27, 238));
+    const sf::Color themeAccent = g_customWindowAccentColor.value_or(sf::Color(204, 42, 62, 245));
+    const std::uint8_t windowAlpha = g_customWindowBgColor.has_value()
+        ? (themeWindowBase.a == 255 ? 238 : themeWindowBase.a)
+        : 238;
+    const sf::Color windowFill(themeWindowBase.r, themeWindowBase.g, themeWindowBase.b, windowAlpha);
+    const sf::Color windowOutline(themeAccent.r, themeAccent.g, themeAccent.b, 240);
+
     const std::array<std::string, 6> buttonLabels = {
         "SAVE", "LOAD", "HISTORY", "AUTO", "HIDE UI", "SKIP"
     };
@@ -1002,23 +1042,23 @@ EXPORT bool TickEngine(float deltaTime)
         const bool active = (index == 3 && autoMode) ||
                             (index == 4 && dialogueHidden) ||
                             (index == 5 && (g_uiState & UI_SKIP_MODE) != 0);
-        DrawButton(*g_window, toolbarButtons[index], buttonLabels[index], hovered, active);
+        DrawButton(*g_window, toolbarButtons[index], buttonLabels[index], hovered, active, themeAccent);
     }
 
     if (!dialogueHidden) {
-        // DDLC-inspired cream-pink dialogue panel with soft drop shadow and rounded corners
+        // Dark gray/black visual novel panel with crimson-red accent (customizable per scene)
         DrawStyledPanel(*g_window, dialogueBounds, 14.0f,
-                        sf::Color(255, 240, 246, 236),
-                        sf::Color(242, 148, 184, 245),
+                        windowFill,
+                        windowOutline,
                         2.5f, 6.0f);
 
-        // Subtle inner white border accent
+        // Subtle inner metallic-gray border accent
         DrawStyledPanel(*g_window,
                         {dialogueBounds.left + 5.0f, dialogueBounds.top + 5.0f,
                          dialogueBounds.width - 10.0f, dialogueBounds.height - 10.0f},
                         10.0f,
                         sf::Color(255, 255, 255, 0),
-                        sf::Color(255, 255, 255, 165),
+                        sf::Color(255, 255, 255, 36),
                         1.0f, 0.0f);
 
         if (g_font) {
@@ -1041,13 +1081,13 @@ EXPORT bool TickEngine(float deltaTime)
                 };
 
                 DrawStyledPanel(*g_window, nameBox, 11.0f,
-                                sf::Color(244, 142, 180, 246),
-                                sf::Color(255, 255, 255, 235),
+                                sf::Color(themeAccent.r, themeAccent.g, themeAccent.b, 245),
+                                sf::Color(232, 235, 240, 210),
                                 2.0f, 3.5f);
 
                 sf::Text nameShadow(*g_font, name, nameSize);
                 nameShadow.setPosition({nameBox.left + 22.0f + 1.5f, nameBox.top + 7.5f + 1.5f});
-                nameShadow.setFillColor(sf::Color(154, 52, 92, 185));
+                nameShadow.setFillColor(sf::Color(15, 8, 12, 200));
                 g_window->draw(nameShadow);
 
                 sf::Text nameText(*g_font, name, nameSize);
@@ -1073,12 +1113,12 @@ EXPORT bool TickEngine(float deltaTime)
                 const float lineY = textTop + static_cast<float>(i) * lineHeight;
                 sf::Text lineShadow(*g_font, dialogueLines[i], dialogueSize);
                 lineShadow.setPosition({contentLeft + 1.0f, lineY + 1.0f});
-                lineShadow.setFillColor(sf::Color(255, 255, 255, 190));
+                lineShadow.setFillColor(sf::Color(0, 0, 0, 175));
                 g_window->draw(lineShadow);
 
                 sf::Text line(*g_font, dialogueLines[i], dialogueSize);
                 line.setPosition({contentLeft, lineY});
-                line.setFillColor(sf::Color(68, 42, 58));
+                line.setFillColor(sf::Color(236, 238, 244));
                 g_window->draw(line);
             }
 
@@ -1089,11 +1129,11 @@ EXPORT bool TickEngine(float deltaTime)
             const float trackY = dialogueBounds.top + dialogueBounds.height - 10.0f;
             sf::RectangleShape progressTrack({trackWidth, 3.0f});
             progressTrack.setPosition({trackLeft, trackY});
-            progressTrack.setFillColor(sf::Color(240, 200, 218, 170));
+            progressTrack.setFillColor(sf::Color(58, 62, 72, 190));
             g_window->draw(progressTrack);
             sf::RectangleShape progressFill({trackWidth * progress, 3.0f});
             progressFill.setPosition({trackLeft, trackY});
-            progressFill.setFillColor(sf::Color(236, 118, 164, 235));
+            progressFill.setFillColor(sf::Color(themeAccent.r, themeAccent.g, themeAccent.b, 235));
             g_window->draw(progressFill);
 
             // Bouncing next-page indicator when text reveal is complete
@@ -1105,8 +1145,8 @@ EXPORT bool TickEngine(float deltaTime)
                 indicator.setPoint(0, {triX - 7.0f, triY - 5.0f});
                 indicator.setPoint(1, {triX + 7.0f, triY - 5.0f});
                 indicator.setPoint(2, {triX, triY + 5.0f});
-                indicator.setFillColor(sf::Color(232, 98, 148, 240));
-                indicator.setOutlineColor(sf::Color(255, 255, 255, 210));
+                indicator.setFillColor(sf::Color(themeAccent.r, themeAccent.g, themeAccent.b, 245));
+                indicator.setOutlineColor(sf::Color(245, 245, 248, 200));
                 indicator.setOutlineThickness(1.0f);
                 g_window->draw(indicator);
             }
@@ -1118,12 +1158,16 @@ EXPORT bool TickEngine(float deltaTime)
             break;
         const bool hovered = layout.bounds.contains(mouseX, mouseY);
         const sf::Color fill = hovered
-            ? sf::Color(255, 214, 230, 248)
-            : sf::Color(255, 242, 247, 238);
+            ? sf::Color(
+                static_cast<std::uint8_t>(std::min(255, (static_cast<int>(windowFill.r) * 2 + static_cast<int>(themeAccent.r)) / 3)),
+                static_cast<std::uint8_t>(std::min(255, (static_cast<int>(windowFill.g) * 2 + static_cast<int>(themeAccent.g)) / 3)),
+                static_cast<std::uint8_t>(std::min(255, (static_cast<int>(windowFill.b) * 2 + static_cast<int>(themeAccent.b)) / 3)),
+                245)
+            : sf::Color(windowFill.r, windowFill.g, windowFill.b, 238);
         const sf::Color outline = hovered
-            ? sf::Color(229, 98, 148, 250)
-            : sf::Color(240, 158, 188, 225);
-        DrawStyledPanel(*g_window, layout.bounds, 12.0f, fill, outline, hovered ? 2.5f : 2.0f, 4.0f);
+            ? sf::Color(themeAccent.r, themeAccent.g, themeAccent.b, 250)
+            : sf::Color(98, 102, 114, 210);
+        DrawStyledPanel(*g_window, layout.bounds, 12.0f, fill, outline, hovered ? 2.5f : 1.8f, 4.0f);
 
         if (hovered) {
             sf::ConvexShape arrow(3);
@@ -1132,7 +1176,7 @@ EXPORT bool TickEngine(float deltaTime)
             arrow.setPoint(0, {arrowX - 4.0f, arrowY - 5.0f});
             arrow.setPoint(1, {arrowX - 4.0f, arrowY + 5.0f});
             arrow.setPoint(2, {arrowX + 4.0f, arrowY});
-            arrow.setFillColor(sf::Color(224, 88, 140));
+            arrow.setFillColor(sf::Color(themeAccent.r, themeAccent.g, themeAccent.b, 250));
             g_window->draw(arrow);
         }
 
@@ -1145,7 +1189,7 @@ EXPORT bool TickEngine(float deltaTime)
             for (const auto &wrappedLine : layout.lines) {
                 sf::Text choiceText(*g_font, wrappedLine, choiceSize);
                 choiceText.setPosition({layout.bounds.left + 28.0f, lineY});
-                choiceText.setFillColor(hovered ? sf::Color(118, 32, 68) : sf::Color(72, 44, 60));
+                choiceText.setFillColor(hovered ? sf::Color::White : sf::Color(226, 230, 238));
                 g_window->draw(choiceText);
                 lineY += lineHeight;
             }
@@ -1154,7 +1198,7 @@ EXPORT bool TickEngine(float deltaTime)
 
     if (historyOpen) {
         sf::RectangleShape backdrop({width, height});
-        backdrop.setFillColor(sf::Color(26, 12, 22, 180));
+        backdrop.setFillColor(sf::Color(8, 9, 12, 198));
         g_window->draw(backdrop);
 
         const float panelWidth = std::min(780.0f, width - 64.0f);
@@ -1163,14 +1207,14 @@ EXPORT bool TickEngine(float deltaTime)
                                   (height - panelHeight) * 0.5f,
                                   panelWidth, panelHeight};
         DrawStyledPanel(*g_window, historyPanel, 16.0f,
-                        sf::Color(255, 242, 247, 248),
-                        sf::Color(240, 148, 184, 245),
+                        sf::Color(20, 22, 27, 248),
+                        windowOutline,
                         2.5f, 8.0f);
         DrawLabel(*g_window, "STORY HISTORY", historyPanel.left + 28.0f,
-                  historyPanel.top + 22.0f, 22, sf::Color(214, 78, 130));
+                  historyPanel.top + 22.0f, 22, sf::Color(235, 76, 94));
         DrawLabel(*g_window, "ESC  /  click outside to close",
                   historyPanel.left + 28.0f, historyPanel.top + 56.0f, 12,
-                  sf::Color(142, 98, 120));
+                  sf::Color(148, 154, 166));
 
         if (g_font && panelHeight > 130.0f) {
             float y = historyPanel.top + 94.0f;
@@ -1185,7 +1229,7 @@ EXPORT bool TickEngine(float deltaTime)
                     ? std::string{} : iterator->substr(separator + 1);
                 DrawLabel(*g_window, speaker.empty() ? "NARRATION" : speaker,
                           historyPanel.left + 28.0f, y, 13,
-                          sf::Color(220, 88, 138));
+                          sf::Color(230, 82, 98));
                 y += 21.0f;
                 const sf::String historyText = sf::String::fromUtf8(line.begin(), line.end());
                 const auto lines = WrapText(historyText, *g_font, 14,
@@ -1193,7 +1237,7 @@ EXPORT bool TickEngine(float deltaTime)
                 for (const auto &wrappedLine : lines) {
                     sf::Text entry(*g_font, wrappedLine, 14);
                     entry.setPosition({historyPanel.left + 28.0f, y});
-                    entry.setFillColor(sf::Color(70, 44, 58));
+                    entry.setFillColor(sf::Color(224, 228, 236));
                     g_window->draw(entry);
                     y += 20.0f;
                 }
@@ -1204,32 +1248,32 @@ EXPORT bool TickEngine(float deltaTime)
 
     if (g_saveMenuMode != 0) {
         sf::RectangleShape backdrop({width, height});
-        backdrop.setFillColor(sf::Color(26, 12, 22, 186));
+        backdrop.setFillColor(sf::Color(8, 9, 12, 204));
         g_window->draw(backdrop);
 
         const UiRect panelBounds = GetSaveSlotPanel(width, height);
         DrawStyledPanel(*g_window, panelBounds, 16.0f,
-                        sf::Color(255, 242, 247, 250),
-                        sf::Color(240, 148, 184, 245),
+                        sf::Color(20, 22, 27, 250),
+                        windowOutline,
                         2.5f, 8.0f);
         DrawLabel(*g_window, g_saveMenuMode == 1 ? "SAVE GAME" : "LOAD GAME",
                   panelBounds.left + 26.0f, panelBounds.top + 24.0f,
-                  22, sf::Color(214, 78, 130));
+                  22, sf::Color(235, 76, 94));
         DrawLabel(*g_window, "Choose a slot  |  F5 quick save  |  F9 quick load  |  ESC close",
                   panelBounds.left + 26.0f, panelBounds.top + 58.0f,
-                  12, sf::Color(142, 98, 120));
+                  12, sf::Color(148, 154, 166));
         DrawButton(*g_window,
                    {panelBounds.left + panelBounds.width - 104.0f,
                     panelBounds.top + 24.0f, 80.0f, 34.0f},
-                   "CLOSE", false, false);
+                   "CLOSE", false, false, themeAccent);
 
         for (std::size_t slot = 0; slot < g_saveSlotDescriptions.size(); ++slot) {
             const UiRect bounds = GetSaveSlotBounds(panelBounds, slot);
             const bool hovered = bounds.contains(mouseX, mouseY);
-            DrawButton(*g_window, bounds, "", hovered, false);
+            DrawButton(*g_window, bounds, "", hovered, false, themeAccent);
             DrawLabel(*g_window, "SLOT " + std::to_string(slot + 1),
                       bounds.left + 14.0f, bounds.top + 12.0f,
-                      13, sf::Color(220, 88, 138));
+                      13, sf::Color(230, 82, 98));
             const std::string fallback = g_saveMenuMode == 1
                 ? "Empty slot - click to save"
                 : "Empty slot";
@@ -1244,7 +1288,7 @@ EXPORT bool TickEngine(float deltaTime)
                     sf::Text line(*g_font, lines[lineIndex], 12);
                     line.setPosition({bounds.left + 14.0f,
                                       bounds.top + 38.0f + lineIndex * 17.0f});
-                    line.setFillColor(sf::Color(78, 50, 66));
+                    line.setFillColor(sf::Color(210, 214, 224));
                     g_window->draw(line);
                 }
             }

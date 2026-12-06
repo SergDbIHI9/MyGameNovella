@@ -1,14 +1,77 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace EngineEditor.Models
 {
+    public sealed class MainMenuSettings : INotifyPropertyChanged
+    {
+        private string _title = "";
+        private string _subtitle = "";
+        private string _footerText = "";
+        private string _backgroundColor = "";
+        private string _accentColor = "";
+        private string _titleColor = "";
+
+        public string Title
+        {
+            get => _title;
+            set { _title = value ?? ""; OnPropertyChanged(); }
+        }
+
+        public string Subtitle
+        {
+            get => _subtitle;
+            set { _subtitle = value ?? ""; OnPropertyChanged(); }
+        }
+
+        public string FooterText
+        {
+            get => _footerText;
+            set { _footerText = value ?? ""; OnPropertyChanged(); }
+        }
+
+        public string BackgroundColor
+        {
+            get => _backgroundColor;
+            set { _backgroundColor = value ?? ""; OnPropertyChanged(); }
+        }
+
+        public string AccentColor
+        {
+            get => _accentColor;
+            set { _accentColor = value ?? ""; OnPropertyChanged(); }
+        }
+
+        public string TitleColor
+        {
+            get => _titleColor;
+            set { _titleColor = value ?? ""; OnPropertyChanged(); }
+        }
+
+        public void CopyFrom(MainMenuSettings? other)
+        {
+            Title = other?.Title ?? "";
+            Subtitle = other?.Subtitle ?? "";
+            FooterText = other?.FooterText ?? "";
+            BackgroundColor = other?.BackgroundColor ?? "";
+            AccentColor = other?.AccentColor ?? "";
+            TitleColor = other?.TitleColor ?? "";
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+        private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    }
+
     public sealed class ProjectDocument
     {
         public int FormatVersion { get; set; } = ProjectFileService.CurrentFormatVersion;
+        public MainMenuSettings? MainMenu { get; set; }
         public List<SceneModel> Scenes { get; set; } = new();
     }
 
@@ -24,11 +87,14 @@ namespace EngineEditor.Models
             DefaultIgnoreCondition = JsonIgnoreCondition.Never
         };
 
-        public static List<SceneModel> Load(string json)
+        public static List<SceneModel> Load(string json) => LoadDocument(json).Scenes;
+
+        public static ProjectDocument LoadDocument(string json)
         {
             json = (json ?? "").TrimStart('\uFEFF');
             using var parsed = JsonDocument.Parse(json);
             List<SceneModel>? scenes;
+            MainMenuSettings? mainMenu = null;
             var isLegacy = parsed.RootElement.ValueKind == JsonValueKind.Array;
 
             if (isLegacy)
@@ -51,6 +117,7 @@ namespace EngineEditor.Models
                 }
 
                 scenes = document.Scenes;
+                mainMenu = document.MainMenu;
             }
             else
             {
@@ -61,14 +128,21 @@ namespace EngineEditor.Models
                 throw new InvalidOperationException("The project does not contain a scene list.");
 
             ValidateAndNormalize(scenes, migrateMissingIds: isLegacy);
-            return scenes;
+            return new ProjectDocument
+            {
+                FormatVersion = CurrentFormatVersion,
+                MainMenu = mainMenu ?? new MainMenuSettings(),
+                Scenes = scenes
+            };
         }
 
-        public static string Save(IEnumerable<SceneModel> sourceScenes)
+        public static string Save(IEnumerable<SceneModel> sourceScenes, MainMenuSettings? mainMenu = null)
         {
             var scenes = sourceScenes.ToList();
             ValidateAndNormalize(scenes, migrateMissingIds: false);
-            return JsonSerializer.Serialize(new ProjectDocument { Scenes = scenes }, SerializerOptions);
+            return JsonSerializer.Serialize(
+                new ProjectDocument { MainMenu = mainMenu ?? new MainMenuSettings(), Scenes = scenes },
+                SerializerOptions);
         }
 
         private static void ValidateAndNormalize(IList<SceneModel> scenes, bool migrateMissingIds)

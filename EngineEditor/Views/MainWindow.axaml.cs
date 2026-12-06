@@ -44,6 +44,7 @@ namespace EngineEditor.Views
         private bool _skipHeld;
 
         public ObservableCollection<SceneModel> Scenes { get; set; } = new ObservableCollection<SceneModel>();
+        public MainMenuSettings MainMenuSettings { get; } = new();
         public ObservableCollection<string> ProjectAssets { get; } = new();
         public ObservableCollection<string> ConsoleMessages { get; } = new();
         private readonly ObservableCollection<SceneModel> _filteredScenes = new();
@@ -119,9 +120,10 @@ namespace EngineEditor.Views
             {
                 try
                 {
-                    var scenes = ProjectFileService.Load(File.ReadAllText(playProjectPath, Encoding.UTF8));
+                    var document = ProjectFileService.LoadDocument(File.ReadAllText(playProjectPath, Encoding.UTF8));
+                    MainMenuSettings.CopyFrom(document.MainMenu);
                     Scenes.Clear();
-                    foreach (var scene in scenes)
+                    foreach (var scene in document.Scenes)
                         Scenes.Add(scene);
                     _undoHistory.Clear();
                     UpdateUndoButtons();
@@ -332,6 +334,21 @@ namespace EngineEditor.Views
                     case 8:
                         QueueRuntimeAction(() => Engine.SetSaveMenuState(0));
                         break;
+                    case 9:
+                        // Main menu opened from in-game toolbar or ESC
+                        break;
+                    case 10:
+                        StartNewGameFromMenu();
+                        break;
+                    case 11:
+                        QueueRuntimeAction(() => TrySetMainMenuVisible(false));
+                        break;
+                    case 12:
+                        ShowLoadSlots();
+                        break;
+                    case 13:
+                        _isEngineRunning = false;
+                        break;
                     default:
                         if (action is >= 100 and < 100 + GameSaveService.SlotCount)
                             SaveGameProgress(action - 100);
@@ -465,7 +482,11 @@ namespace EngineEditor.Views
 
                 SceneModel savedScene = Scenes.Single(scene => scene.Id == save.SceneId);
                 NavigateToScene(savedScene);
-                QueueRuntimeAction(() => Engine.SetSaveMenuState(0));
+                QueueRuntimeAction(() =>
+                {
+                    Engine.SetSaveMenuState(0);
+                    TrySetMainMenuVisible(false);
+                });
                 SetProjectStatus($"Слот {slotIndex + 1} загружен.", isError: false);
                 return true;
             }
@@ -1679,7 +1700,7 @@ namespace EngineEditor.Views
                     return;
                 }
 
-                var json = ProjectFileService.Save(Scenes);
+                var json = ProjectFileService.Save(Scenes, MainMenuSettings);
                 var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
                 {
                     Title = "Сохранить проект новеллы",
@@ -1728,7 +1749,8 @@ namespace EngineEditor.Views
                 var file = files[0];
                 await using var stream = await file.OpenReadAsync();
                 using var reader = new StreamReader(stream, Encoding.UTF8);
-                var loadedScenes = ProjectFileService.Load(await reader.ReadToEndAsync());
+                var loadedDocument = ProjectFileService.LoadDocument(await reader.ReadToEndAsync());
+                MainMenuSettings.CopyFrom(loadedDocument.MainMenu);
 
                 _undoHistory.Clear();
                 UpdateUndoButtons();
@@ -1736,7 +1758,7 @@ namespace EngineEditor.Views
                 SceneSearchBox.Text = "";
                 _currentProjectPath = file.Path.LocalPath;
                 Scenes.Clear();
-                foreach (var scene in loadedScenes) Scenes.Add(scene);
+                foreach (var scene in loadedDocument.Scenes) Scenes.Add(scene);
                 RefreshFilteredScenes();
                 RefreshReferenceNames();
                 RefreshProjectAssets();
@@ -1986,11 +2008,90 @@ namespace EngineEditor.Views
                 Engine.PlayMusic(scene.Music);
         }
 
+        private void StartNewGameFromMenu()
+        {
+            var firstScene = Scenes.FirstOrDefault();
+            if (firstScene is null)
+                return;
+
+            GameVariables.Clear();
+            _seenDialogueSceneIds.Clear();
+            QueueRuntimeAction(() => TrySetMainMenuVisible(false));
+            NavigateToScene(firstScene);
+        }
+
         private static void TrySetWindowColors(string windowColor, string accentColor)
         {
             try
             {
                 Engine.SetWindowColors(windowColor, accentColor);
+            }
+            catch (EntryPointNotFoundException)
+            {
+            }
+        }
+
+        private static void TrySetMainMenuVisible(bool visible)
+        {
+            try
+            {
+                Engine.SetMainMenuVisible(visible);
+            }
+            catch (EntryPointNotFoundException)
+            {
+            }
+        }
+
+        private void OnMainMenuSettingsChanged(object? sender, RoutedEventArgs e)
+        {
+            if (!_isEngineRunning)
+                return;
+
+            var snapshot = CaptureMainMenuStyleSnapshot();
+            QueueRuntimeAction(() => ApplyMainMenuStyleSnapshot(snapshot));
+        }
+
+        private (string Title, string Subtitle, string Footer, string PanelHex, string AccentHex, string TitleHex) CaptureMainMenuStyleSnapshot()
+        {
+            string fallbackTitle = _currentProjectPath is not null
+                ? Path.GetFileNameWithoutExtension(_currentProjectPath)
+                : "Новая новелла";
+            string title = string.IsNullOrWhiteSpace(MainMenuSettings.Title)
+                ? fallbackTitle
+                : MainMenuSettings.Title.Trim();
+            return (
+                title,
+                MainMenuSettings.Subtitle?.Trim() ?? "",
+                MainMenuSettings.FooterText?.Trim() ?? "",
+                MainMenuSettings.BackgroundColor?.Trim() ?? "",
+                MainMenuSettings.AccentColor?.Trim() ?? "",
+                MainMenuSettings.TitleColor?.Trim() ?? "");
+        }
+
+        private static void ApplyMainMenuStyleSnapshot(
+            (string Title, string Subtitle, string Footer, string PanelHex, string AccentHex, string TitleHex) style)
+        {
+            try
+            {
+                Engine.SetMainMenuStyle(
+                    style.Title,
+                    style.Subtitle,
+                    style.Footer,
+                    style.PanelHex,
+                    style.AccentHex,
+                    style.TitleHex);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                TrySetGameTitle(style.Title);
+            }
+        }
+
+        private static void TrySetGameTitle(string title)
+        {
+            try
+            {
+                Engine.SetGameTitle(title);
             }
             catch (EntryPointNotFoundException)
             {
@@ -2052,16 +2153,25 @@ namespace EngineEditor.Views
             _activeRuntimeScene = selected;
             _isEngineRunning = true;
 
+            var menuStyle = CaptureMainMenuStyleSnapshot();
+            bool startWithMainMenu = _isPlayerMode;
+
             Thread engineThread = new Thread(() =>
             {
                 bool runtimeFailed = false;
                 try
                 {
-                    Engine.InitEngine(1024, 524, "Engine Runtime Core", AppDomain.CurrentDomain.BaseDirectory);
+                    Engine.InitEngine(1280, 720, menuStyle.Title, AppDomain.CurrentDomain.BaseDirectory);
+                    ApplyMainMenuStyleSnapshot(menuStyle);
                     Engine.SetFontSize(initialFontSize);
                     TrySetTextRevealSpeed(textRevealSpeed);
                     Engine.SetGameUiState(_gameUiState);
-                    if (selected.NodeType is "Action" or "Condition")
+                    if (startWithMainMenu)
+                    {
+                        ApplySceneToEngine(initialScene, playMusic: true, recordHistory: false);
+                        TrySetMainMenuVisible(true);
+                    }
+                    else if (selected.NodeType is "Action" or "Condition")
                         Dispatcher.UIThread.Post(() => NavigateToScene(selected));
                     else
                         ApplySceneToEngine(initialScene, playMusic: true, recordHistory: false);

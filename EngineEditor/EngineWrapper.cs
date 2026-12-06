@@ -41,6 +41,30 @@ namespace EngineEditor
         public static extern void SetWindowColors(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string? bgHex,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string? accentHex);
+
+        [DllImport("EngineCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void SetMainMenuVisible([MarshalAs(UnmanagedType.I1)] bool visible);
+
+        [DllImport("EngineCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void SetSettingsVisible([MarshalAs(UnmanagedType.I1)] bool visible);
+
+        [DllImport("EngineCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void SetGameTitle([MarshalAs(UnmanagedType.LPUTF8Str)] string? title);
+
+        [DllImport("EngineCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void SetMainMenuStyle(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string? title,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string? subtitle,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string? footer,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string? panelHex,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string? accentHex,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string? titleHex);
+
+        [DllImport("EngineCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void SetSfxVolume(float volume);
+
+        [DllImport("EngineCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void SetDisplayMode([MarshalAs(UnmanagedType.I1)] bool fullscreen);
         
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate void ChoiceClickedCallback(int choiceIndex);

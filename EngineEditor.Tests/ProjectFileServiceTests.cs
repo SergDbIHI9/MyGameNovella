@@ -73,4 +73,31 @@ public sealed class ProjectFileServiceTests
 
         Assert.Contains("Unsupported project format version", exception.Message);
     }
+
+    [Fact]
+    public void SaveAndLoadDocumentPreservesMainMenuSettingsAndHandlesUtf8Bom()
+    {
+        var scene = new SceneModel { Name = "Start", Text = "Hello" };
+        var menu = new MainMenuSettings
+        {
+            Title = "Ночная Новелла",
+            Subtitle = "Глава 1: Тени",
+            FooterText = "Ночная Новелла",
+            BackgroundColor = "#141822",
+            AccentColor = "#D43B4E",
+            TitleColor = "#F5F7FA"
+        };
+
+        string json = "\uFEFF" + ProjectFileService.Save(new[] { scene }, menu);
+        var loaded = ProjectFileService.LoadDocument(json);
+
+        Assert.Single(loaded.Scenes);
+        Assert.NotNull(loaded.MainMenu);
+        Assert.Equal("Ночная Новелла", loaded.MainMenu!.Title);
+        Assert.Equal("Глава 1: Тени", loaded.MainMenu.Subtitle);
+        Assert.Equal("Ночная Новелла", loaded.MainMenu.FooterText);
+        Assert.Equal("#141822", loaded.MainMenu.BackgroundColor);
+        Assert.Equal("#D43B4E", loaded.MainMenu.AccentColor);
+        Assert.Equal("#F5F7FA", loaded.MainMenu.TitleColor);
+    }
 }

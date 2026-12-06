@@ -325,6 +325,34 @@
                                 <TextBlock Grid.Column="1" x:Name="TextRevealSpeedTxt" Text="42 знаков/с" Foreground="#7AC4CF" FontWeight="Bold" HorizontalAlignment="Right"/>
                             </Grid>
                             <Slider x:Name="TextRevealSpeedSlider" Minimum="0" Maximum="120" Value="42" ValueChanged="OnTextRevealSpeedChanged"/>
+
+                            <Separator Background="#2A2A35" Margin="0,6"/>
+                            <TextBlock Text="ГЛАВНОЕ МЕНЮ ИГРЫ" Foreground="#AAB8CC" FontSize="10" FontWeight="Bold" LetterSpacing="1.2"/>
+                            <StackPanel Spacing="6" DataContext="{Binding MainMenuSettings}">
+                                <TextBlock Text="Заголовок (название новеллы)" Foreground="#98A8BE" FontSize="11"/>
+                                <TextBox Text="{Binding Title, Mode=TwoWay}" PlaceholderText="Название вашей новеллы" LostFocus="OnMainMenuSettingsChanged"/>
+
+                                <TextBlock Text="Подзаголовок (пусто = скрыть)" Foreground="#98A8BE" FontSize="11"/>
+                                <TextBox Text="{Binding Subtitle, Mode=TwoWay}" PlaceholderText="Например: Глава I" LostFocus="OnMainMenuSettingsChanged"/>
+
+                                <TextBlock Text="Нижняя подпись (пусто = скрыть)" Foreground="#98A8BE" FontSize="11"/>
+                                <TextBox Text="{Binding FooterText, Mode=TwoWay}" PlaceholderText="Пусто или название новеллы" LostFocus="OnMainMenuSettingsChanged"/>
+
+                                <Grid ColumnDefinitions="*, 6, *, 6, *">
+                                    <StackPanel Grid.Column="0" Spacing="3">
+                                        <TextBlock Text="Фон (#hex)" Foreground="#98A8BE" FontSize="10"/>
+                                        <TextBox Text="{Binding BackgroundColor, Mode=TwoWay}" PlaceholderText="#12141A" FontSize="11" LostFocus="OnMainMenuSettingsChanged"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Spacing="3">
+                                        <TextBlock Text="Акцент (#hex)" Foreground="#98A8BE" FontSize="10"/>
+                                        <TextBox Text="{Binding AccentColor, Mode=TwoWay}" PlaceholderText="#CC2A3E" FontSize="11" LostFocus="OnMainMenuSettingsChanged"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="4" Spacing="3">
+                                        <TextBlock Text="Текст (#hex)" Foreground="#98A8BE" FontSize="10"/>
+                                        <TextBox Text="{Binding TitleColor, Mode=TwoWay}" PlaceholderText="#F6F7FA" FontSize="11" LostFocus="OnMainMenuSettingsChanged"/>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>

@@ -63,6 +63,11 @@ static float g_textRevealSpeed = 42.0f;
 static std::string g_characterName = "";
 static std::vector<std::string> g_choices;
 static std::vector<std::string> g_dialogueHistory;
+static std::vector<sf::String> g_cachedDialogueLines;
+static bool g_dialogueWrapDirty = true;
+static unsigned int g_cachedDialogueFontSize = 0;
+static float g_cachedDialogueWidth = 0.0f;
+static std::size_t g_cachedDialogueMaxLines = 0;
 static int g_fontSize = 19;
 static int g_uiState = 0;
 static int g_saveMenuMode = 0;
@@ -159,6 +164,13 @@ struct ChoiceLayout
     std::vector<sf::String> lines;
 };
 
+static std::vector<ChoiceLayout> g_cachedChoiceLayouts;
+static bool g_choicesLayoutDirty = true;
+static float g_cachedChoiceWidth = 0.0f;
+static float g_cachedChoiceDialogueTop = 0.0f;
+static int g_cachedChoiceFontSize = 0;
+static bool g_cachedChoiceHasName = false;
+
 static constexpr int UI_HIDE_DIALOGUE = 1;
 static constexpr int UI_AUTO_MODE = 2;
 static constexpr int UI_SKIP_MODE = 4;
@@ -188,7 +200,7 @@ static void RecreateWindow(bool fullscreen)
 {
     g_isFullscreen = fullscreen;
     sf::ContextSettings ctx;
-    ctx.antiAliasingLevel = 8;
+    ctx.antiAliasingLevel = 4;
 
     const sf::String title = sf::String::fromUtf8(g_windowTitle.begin(), g_windowTitle.end());
     if (!g_window)
@@ -211,11 +223,15 @@ static void RecreateWindow(bool fullscreen)
         return;
     }
 
+    // Never combine setVerticalSyncEnabled(true) with setFramerateLimit(60) in SFML;
+    // using framerate limit alone gives smooth, consistent 60 FPS without stuttering.
+    g_window->setVerticalSyncEnabled(false);
     g_window->setFramerateLimit(60);
-    g_window->setVerticalSyncEnabled(true);
     g_activeMsaaLevel = g_window->getSettings().antiAliasingLevel;
     g_uiView = g_window->getDefaultView();
     g_uiViewSize = g_window->getSize();
+    g_dialogueWrapDirty = true;
+    g_choicesLayoutDirty = true;
 }
 
 static UiRect GetSaveSlotPanel(float width, float height)
@@ -421,7 +437,7 @@ static void DrawShadowedLabel(sf::RenderWindow &window, const std::string &label
     DrawLabel(window, label, x, y, size, color, bold);
 }
 
-static sf::ConvexShape MakeRoundedRect(const UiRect &bounds, float radius, std::size_t cornerPoints = 14)
+static sf::ConvexShape MakeRoundedRect(const UiRect &bounds, float radius, std::size_t cornerPoints = 8)
 {
     const float clampedRadius = std::min(radius, std::min(bounds.width, bounds.height) * 0.5f);
     sf::ConvexShape shape(cornerPoints * 4);
@@ -456,18 +472,12 @@ static void DrawStyledPanel(sf::RenderWindow &window, const UiRect &bounds, floa
                             float outlineThickness = 2.0f, float shadowOffsetY = 6.0f)
 {
     if (shadowOffsetY > 0.0f) {
-        // Soft 3-layer feathered drop shadow for smooth anti-aliased depth
-        for (int layer = 3; layer >= 1; --layer) {
-            const float spread = static_cast<float>(layer) * 2.5f;
-            const float offsetY = shadowOffsetY * (static_cast<float>(layer) / 2.2f);
-            const std::uint8_t alpha = static_cast<std::uint8_t>(26 / layer);
-            sf::ConvexShape shadow = MakeRoundedRect(
-                {bounds.left - spread * 0.5f, bounds.top + offsetY - spread * 0.25f,
-                 bounds.width + spread, bounds.height + spread},
-                radius + spread * 0.4f);
-            shadow.setFillColor(sf::Color(4, 4, 8, alpha));
-            window.draw(shadow);
-        }
+        sf::ConvexShape shadow = MakeRoundedRect(
+            {bounds.left - 1.5f, bounds.top + shadowOffsetY,
+             bounds.width + 3.0f, bounds.height + 1.5f},
+            radius + 1.5f);
+        shadow.setFillColor(sf::Color(4, 4, 8, 56));
+        window.draw(shadow);
     }
 
     sf::ConvexShape panel = MakeRoundedRect(bounds, radius);
@@ -594,6 +604,25 @@ static std::vector<ChoiceLayout> GetChoiceLayouts(float width, const UiRect &dia
         y += layout.bounds.height + gap;
     }
     return layouts;
+}
+
+static const std::vector<ChoiceLayout> &GetCachedChoiceLayouts(float width, const UiRect &dialogueBounds)
+{
+    const bool hasName = !g_characterName.empty();
+    if (g_choicesLayoutDirty ||
+        std::abs(g_cachedChoiceWidth - width) > 0.5f ||
+        std::abs(g_cachedChoiceDialogueTop - dialogueBounds.top) > 0.5f ||
+        g_cachedChoiceFontSize != g_fontSize ||
+        g_cachedChoiceHasName != hasName)
+    {
+        g_cachedChoiceLayouts = GetChoiceLayouts(width, dialogueBounds);
+        g_cachedChoiceWidth = width;
+        g_cachedChoiceDialogueTop = dialogueBounds.top;
+        g_cachedChoiceFontSize = g_fontSize;
+        g_cachedChoiceHasName = hasName;
+        g_choicesLayoutDirty = false;
+    }
+    return g_cachedChoiceLayouts;
 }
 
 struct MainMenuItem
@@ -1130,6 +1159,8 @@ EXPORT void UpdateScene(const char *bgPath, const char *text, const char *charNa
     g_characterName = charName ? charName : "";
     g_skipAdvanceTimer = 0.0f;
     g_skipAdvanceRequested = false;
+    g_dialogueWrapDirty = true;
+    g_choicesLayoutDirty = true;
 
     if (charSpritePath && charSpritePath[0] != '\0') {
         g_charTexture.emplace();
@@ -1272,6 +1303,7 @@ EXPORT void UpdateChoices(const char *c1, const char *c2, const char *c3, const 
     if (c2 && c2[0] != '\0') g_choices.push_back(c2);
     if (c3 && c3[0] != '\0') g_choices.push_back(c3);
     if (c4 && c4[0] != '\0') g_choices.push_back(c4);
+    g_choicesLayoutDirty = true;
 }
 
 EXPORT void ShakeScreen(float duration, float intensity)
@@ -1317,7 +1349,11 @@ EXPORT void CaptureScreenshot(const char *filePath)
 
 EXPORT void SetFontSize(int size)
 {
-    if (size > 0) g_fontSize = std::clamp(size, 12, 32);
+    if (size > 0) {
+        g_fontSize = std::clamp(size, 12, 32);
+        g_dialogueWrapDirty = true;
+        g_choicesLayoutDirty = true;
+    }
 }
 
 EXPORT void SetTextRevealSpeed(float charactersPerSecond)
@@ -1435,7 +1471,8 @@ EXPORT void StartMusicFadeOut(float durationSeconds)
 EXPORT bool TickEngine(float deltaTime)
 {
     if (!g_window || !g_window->isOpen()) return false;
-    g_uiClockTime += std::max(0.0f, deltaTime);
+    const float safeDt = std::clamp(deltaTime, 0.0f, 0.05f);
+    g_uiClockTime += safeDt;
 
     const bool playingMode = (g_screenMode == ScreenMode::Playing);
     const bool skipMode = playingMode && (g_uiState & UI_SKIP_MODE) != 0 && g_currentSceneSeen;
@@ -1444,7 +1481,7 @@ EXPORT bool TickEngine(float deltaTime)
     if (playingMode && revealSpeed > 0.0f && g_revealedCharacters < static_cast<float>(g_dialogUnicode.getSize()))
         g_revealedCharacters = std::min(
             static_cast<float>(g_dialogUnicode.getSize()),
-            g_revealedCharacters + revealSpeed * std::max(0.0f, deltaTime));
+            g_revealedCharacters + revealSpeed * safeDt);
 
     const sf::Vector2u windowSize = g_window->getSize();
     if (windowSize.x == 0 || windowSize.y == 0)
@@ -1455,6 +1492,8 @@ EXPORT bool TickEngine(float deltaTime)
         g_uiView.setSize({width, height});
         g_uiView.setCenter({width * 0.5f, height * 0.5f});
         g_uiViewSize = windowSize;
+        g_dialogueWrapDirty = true;
+        g_choicesLayoutDirty = true;
     }
 
     const bool dialogueHidden = (g_uiState & UI_HIDE_DIALOGUE) != 0;
@@ -1462,7 +1501,7 @@ EXPORT bool TickEngine(float deltaTime)
     const UiRect dialogueBounds = dialogueHidden
         ? UiRect{0.0f, height, width, 0.0f}
         : GetDialogueBounds(width, height);
-    const std::vector<ChoiceLayout> choiceLayouts = GetChoiceLayouts(width, dialogueBounds);
+    const std::vector<ChoiceLayout> &choiceLayouts = GetCachedChoiceLayouts(width, dialogueBounds);
     const std::vector<UiRect> toolbarButtons = GetToolbarButtons(width);
 
     while (const std::optional<sf::Event> event = g_window->pollEvent())
@@ -1801,26 +1840,45 @@ EXPORT bool TickEngine(float deltaTime)
                 }
 
                 const float textTop = dialogueBounds.top + 28.0f;
-                sf::String dialogue;
                 const std::size_t visibleCharacters = std::min(
                     g_dialogUnicode.getSize(),
                     static_cast<std::size_t>(std::max(0.0f, g_revealedCharacters)));
-                for (std::size_t index = 0; index < visibleCharacters; ++index)
-                    dialogue += g_dialogUnicode[index];
                 const float lineHeight = std::max(20.0f, static_cast<float>(dialogueSize) * 1.44f);
                 const std::size_t maxDialogueLines = static_cast<std::size_t>(
                     std::max(1.0f, std::floor((dialogueBounds.top + dialogueBounds.height -
                                               textTop - 30.0f) / lineHeight)));
-                const auto dialogueLines = WrapText(dialogue, *g_font, dialogueSize,
-                                                    contentWidth, maxDialogueLines);
-                for (std::size_t i = 0; i < dialogueLines.size(); ++i) {
+                if (g_dialogueWrapDirty ||
+                    g_cachedDialogueFontSize != dialogueSize ||
+                    std::abs(g_cachedDialogueWidth - contentWidth) > 0.5f ||
+                    g_cachedDialogueMaxLines != maxDialogueLines)
+                {
+                    g_cachedDialogueLines = WrapText(g_dialogUnicode, *g_font, dialogueSize,
+                                                     contentWidth, maxDialogueLines);
+                    g_cachedDialogueFontSize = dialogueSize;
+                    g_cachedDialogueWidth = contentWidth;
+                    g_cachedDialogueMaxLines = maxDialogueLines;
+                    g_dialogueWrapDirty = false;
+                }
+
+                std::size_t remaining = visibleCharacters;
+                const bool showAll = (visibleCharacters >= g_dialogUnicode.getSize());
+                for (std::size_t i = 0; i < g_cachedDialogueLines.size(); ++i) {
+                    if (!showAll && remaining == 0)
+                        break;
+                    const std::size_t lineLen = g_cachedDialogueLines[i].getSize();
+                    const sf::String visibleLine = (showAll || remaining >= lineLen)
+                        ? g_cachedDialogueLines[i]
+                        : g_cachedDialogueLines[i].substring(0, remaining);
+                    if (!showAll)
+                        remaining = (remaining > lineLen) ? (remaining - lineLen - 1) : 0;
+
                     const float lineY = std::round(textTop + static_cast<float>(i) * lineHeight);
-                    sf::Text lineShadow(*g_font, dialogueLines[i], dialogueSize);
+                    sf::Text lineShadow(*g_font, visibleLine, dialogueSize);
                     lineShadow.setPosition({std::round(contentLeft + 1.0f), lineY + 1.0f});
                     lineShadow.setFillColor(sf::Color(0, 0, 0, 175));
                     g_window->draw(lineShadow);
 
-                    sf::Text line(*g_font, dialogueLines[i], dialogueSize);
+                    sf::Text line(*g_font, visibleLine, dialogueSize);
                     line.setPosition({std::round(contentLeft), lineY});
                     line.setFillColor(sf::Color(238, 240, 246));
                     g_window->draw(line);

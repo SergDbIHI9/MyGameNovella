@@ -8,12 +8,27 @@ using System.Text.Json;
 
 namespace EngineEditor.Models;
 
+public sealed class NotebookNoteSaveEntry
+{
+    public string Character { get; set; } = "";
+    public string Text { get; set; } = "";
+    public bool Crossed { get; set; }
+}
+
+public sealed class AchievementSaveEntry
+{
+    public string Id { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Description { get; set; } = "";
+}
+
 public sealed class GameSaveData
 {
     public int FormatVersion { get; set; } = 1;
     public string SceneId { get; set; } = "";
     public Dictionary<string, float> Variables { get; set; } = new(StringComparer.Ordinal);
     public List<string> SeenSceneIds { get; set; } = new();
+    public List<NotebookNoteSaveEntry> NotebookNotes { get; set; } = new();
     public DateTimeOffset SavedAtUtc { get; set; }
 }
 
@@ -63,7 +78,8 @@ public static class GameSaveService
         string saveFilePath,
         string sceneId,
         IReadOnlyDictionary<string, float> variables,
-        IEnumerable<string>? seenSceneIds = null)
+        IEnumerable<string>? seenSceneIds = null,
+        IEnumerable<NotebookNoteSaveEntry>? notebookNotes = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(saveFilePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(sceneId);
@@ -76,12 +92,30 @@ public static class GameSaveService
             copiedVariables.Add(name, value);
         }
 
+        var copiedNotes = new List<NotebookNoteSaveEntry>();
+        if (notebookNotes is not null)
+        {
+            foreach (var note in notebookNotes)
+            {
+                if (!string.IsNullOrWhiteSpace(note.Character) && !string.IsNullOrWhiteSpace(note.Text))
+                {
+                    copiedNotes.Add(new NotebookNoteSaveEntry
+                    {
+                        Character = note.Character,
+                        Text = note.Text,
+                        Crossed = note.Crossed
+                    });
+                }
+            }
+        }
+
         var data = new GameSaveData
         {
             SceneId = sceneId,
             Variables = copiedVariables,
             SeenSceneIds = seenSceneIds?.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToList()
                 ?? new List<string>(),
+            NotebookNotes = copiedNotes,
             SavedAtUtc = DateTimeOffset.UtcNow
         };
         string fullPath = Path.GetFullPath(saveFilePath);
@@ -99,6 +133,59 @@ public static class GameSaveService
         {
             if (File.Exists(temporaryPath))
                 File.Delete(temporaryPath);
+        }
+    }
+
+    public static string GetAchievementsPath(string projectFilePath)
+    {
+        string defaultPath = GetDefaultSavePath(projectFilePath);
+        return Path.Combine(
+            Path.GetDirectoryName(defaultPath)!,
+            $"{Path.GetFileNameWithoutExtension(defaultPath)}-achievements.json");
+    }
+
+    public static void SaveAchievements(string achievementsFilePath, IEnumerable<AchievementSaveEntry> achievements)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(achievementsFilePath);
+        var list = achievements
+            .Where(a => !string.IsNullOrWhiteSpace(a.Id) && !string.IsNullOrWhiteSpace(a.Title))
+            .GroupBy(a => a.Id, StringComparer.Ordinal)
+            .Select(g => g.First())
+            .ToList();
+
+        string fullPath = Path.GetFullPath(achievementsFilePath);
+        string directory = Path.GetDirectoryName(fullPath)
+            ?? throw new InvalidOperationException("The achievements file path has no parent directory.");
+        Directory.CreateDirectory(directory);
+
+        string temporaryPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(list, JsonOptions), new UTF8Encoding(false));
+            File.Move(temporaryPath, fullPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+                File.Delete(temporaryPath);
+        }
+    }
+
+    public static List<AchievementSaveEntry> LoadAchievements(string achievementsFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(achievementsFilePath) || !File.Exists(achievementsFilePath))
+            return new List<AchievementSaveEntry>();
+
+        try
+        {
+            string json = File.ReadAllText(achievementsFilePath, Encoding.UTF8);
+            var list = JsonSerializer.Deserialize<List<AchievementSaveEntry>>(json, JsonOptions);
+            return list?.Where(a => !string.IsNullOrWhiteSpace(a.Id) && !string.IsNullOrWhiteSpace(a.Title)).ToList()
+                ?? new List<AchievementSaveEntry>();
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return new List<AchievementSaveEntry>();
         }
     }
 
@@ -127,6 +214,7 @@ public static class GameSaveService
                 string.IsNullOrWhiteSpace(entry.Key) || !float.IsFinite(entry.Value)))
             throw new InvalidDataException("The save file contains invalid game variables.");
         data.SeenSceneIds ??= new List<string>();
+        data.NotebookNotes ??= new List<NotebookNoteSaveEntry>();
         if (data.SeenSceneIds.Any(string.IsNullOrWhiteSpace))
             throw new InvalidDataException("The save file contains invalid scene history.");
         if (!scenes.Any(scene => scene.Id == data.SceneId))

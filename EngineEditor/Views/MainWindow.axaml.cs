@@ -85,6 +85,8 @@ namespace EngineEditor.Views
         private SceneModel? _activeRuntimeScene;
         private bool _suppressSelectionEngineUpdate;
         private Thread? _engineThread;
+        private readonly List<NotebookNoteSaveEntry> _notebookNotes = new();
+        private readonly List<AchievementSaveEntry> _unlockedAchievements = new();
 
         public MainWindow() : this(null)
         {
@@ -349,6 +351,12 @@ namespace EngineEditor.Views
                     case 13:
                         _isEngineRunning = false;
                         break;
+                    case 971:
+                        OpenExternalUrl("https://boosty.to/mygamenovella");
+                        break;
+                    case 972:
+                        OpenExternalUrl("https://www.donationalerts.com/r/mygamenovella");
+                        break;
                     default:
                         if (action is >= 100 and < 100 + GameSaveService.SlotCount)
                             SaveGameProgress(action - 100);
@@ -440,6 +448,18 @@ namespace EngineEditor.Views
         private SceneModel? GetActiveRuntimeScene() =>
             _isEngineRunning ? (_activeRuntimeScene ?? ScenesListBox.SelectedItem as SceneModel) : ScenesListBox.SelectedItem as SceneModel;
 
+        private static void OpenExternalUrl(string url)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Не удалось открыть ссылку {url}: {ex.Message}");
+            }
+        }
+
         private void SaveGameProgress(int slotIndex)
         {
             if (_currentProjectPath is null || GetActiveRuntimeScene() is not SceneModel scene)
@@ -451,7 +471,7 @@ namespace EngineEditor.Views
             try
             {
                 string savePath = GameSaveService.GetSlotSavePath(_currentProjectPath, slotIndex);
-                GameSaveService.Save(savePath, scene.Id, GameVariables, _seenDialogueSceneIds);
+                GameSaveService.Save(savePath, scene.Id, GameVariables, _seenDialogueSceneIds, _notebookNotes);
                 QueueRuntimeAction(() => Engine.SetSaveMenuState(0));
                 SetProjectStatus($"Игра сохранена в слот {slotIndex + 1}: {savePath}", isError: false);
             }
@@ -479,6 +499,27 @@ namespace EngineEditor.Views
                 _seenDialogueSceneIds.Clear();
                 foreach (string sceneId in save.SeenSceneIds)
                     _seenDialogueSceneIds.Add(sceneId);
+
+                _notebookNotes.Clear();
+                var restoredNotes = new List<NotebookNoteSaveEntry>();
+                foreach (var note in save.NotebookNotes)
+                {
+                    var copy = new NotebookNoteSaveEntry
+                    {
+                        Character = note.Character,
+                        Text = note.Text,
+                        Crossed = note.Crossed
+                    };
+                    _notebookNotes.Add(copy);
+                    restoredNotes.Add(copy);
+                }
+
+                QueueRuntimeAction(() =>
+                {
+                    Engine.ClearNotebook();
+                    foreach (var note in restoredNotes)
+                        Engine.RestoreNotebookNote(note.Character, note.Text, note.Crossed);
+                });
 
                 SceneModel savedScene = Scenes.Single(scene => scene.Id == save.SceneId);
                 NavigateToScene(savedScene);
@@ -1558,6 +1599,15 @@ namespace EngineEditor.Views
                             {
                                 string charKey = noteParts[0].Trim();
                                 string factVal = noteParts[1].Trim();
+                                if (!_notebookNotes.Any(n => n.Character == charKey && n.Text == factVal))
+                                {
+                                    _notebookNotes.Add(new NotebookNoteSaveEntry
+                                    {
+                                        Character = charKey,
+                                        Text = factVal,
+                                        Crossed = false
+                                    });
+                                }
                                 QueueRuntimeAction(() => Engine.AddNotebookNote(charKey, factVal));
                             }
                         }
@@ -1570,6 +1620,11 @@ namespace EngineEditor.Views
                             {
                                 string charKey = noteParts[0].Trim();
                                 string factVal = noteParts[1].Trim();
+                                var match = _notebookNotes.FirstOrDefault(n =>
+                                    n.Character == charKey && !n.Crossed &&
+                                    (n.Text == factVal || n.Text.Contains(factVal, StringComparison.Ordinal)));
+                                if (match is not null)
+                                    match.Crossed = true;
                                 QueueRuntimeAction(() => Engine.CrossNotebookNote(charKey, factVal));
                             }
                         }
@@ -1583,6 +1638,16 @@ namespace EngineEditor.Views
                                 string achId = achParts[0].Trim();
                                 string achTitle = achParts[1].Trim();
                                 string achDesc = achParts.Length >= 3 ? achParts[2].Trim() : "";
+                                if (!_unlockedAchievements.Any(a => a.Id == achId))
+                                {
+                                    _unlockedAchievements.Add(new AchievementSaveEntry
+                                    {
+                                        Id = achId,
+                                        Title = achTitle,
+                                        Description = achDesc
+                                    });
+                                    PersistAchievementsToDisk();
+                                }
                                 QueueRuntimeAction(() => Engine.UnlockAchievement(achId, achTitle, achDesc));
                             }
                         }
@@ -2045,6 +2110,21 @@ namespace EngineEditor.Views
                 Engine.PlayMusic(scene.Music);
         }
 
+        private void PersistAchievementsToDisk()
+        {
+            if (string.IsNullOrWhiteSpace(_currentProjectPath))
+                return;
+            try
+            {
+                string achPath = GameSaveService.GetAchievementsPath(_currentProjectPath);
+                GameSaveService.SaveAchievements(achPath, _unlockedAchievements);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Не удалось сохранить достижения: {ex.Message}");
+            }
+        }
+
         private void StartNewGameFromMenu()
         {
             var firstScene = Scenes.FirstOrDefault();
@@ -2053,7 +2133,12 @@ namespace EngineEditor.Views
 
             GameVariables.Clear();
             _seenDialogueSceneIds.Clear();
-            QueueRuntimeAction(() => TrySetMainMenuVisible(false));
+            _notebookNotes.Clear();
+            QueueRuntimeAction(() =>
+            {
+                Engine.ClearNotebook();
+                TrySetMainMenuVisible(false);
+            });
             NavigateToScene(firstScene);
         }
 
@@ -2192,6 +2277,14 @@ namespace EngineEditor.Views
 
             var menuStyle = CaptureMainMenuStyleSnapshot();
             bool startWithMainMenu = _isPlayerMode;
+            _notebookNotes.Clear();
+            _unlockedAchievements.Clear();
+            if (!string.IsNullOrWhiteSpace(_currentProjectPath))
+            {
+                string achPath = GameSaveService.GetAchievementsPath(_currentProjectPath);
+                _unlockedAchievements.AddRange(GameSaveService.LoadAchievements(achPath));
+            }
+            var initialAchievementsSnapshot = _unlockedAchievements.ToList();
 
             Thread engineThread = new Thread(() =>
             {
@@ -2200,6 +2293,8 @@ namespace EngineEditor.Views
                 {
                     Engine.InitEngine(1280, 720, menuStyle.Title, AppDomain.CurrentDomain.BaseDirectory);
                     ApplyMainMenuStyleSnapshot(menuStyle);
+                    foreach (var ach in initialAchievementsSnapshot)
+                        Engine.LoadAchievementSilent(ach.Id, ach.Title, ach.Description);
                     Engine.SetFontSize(initialFontSize);
                     TrySetTextRevealSpeed(textRevealSpeed);
                     Engine.SetGameUiState(_gameUiState);

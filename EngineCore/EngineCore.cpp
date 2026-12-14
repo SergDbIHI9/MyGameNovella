@@ -1401,6 +1401,33 @@ EXPORT void ClearNotebook()
     g_selectedCardIndex = 0;
 }
 
+EXPORT void RestoreNotebookNote(const char *characterName, const char *factText, bool crossed)
+{
+    if (!characterName || characterName[0] == '\0' || !factText || factText[0] == '\0')
+        return;
+    const std::string name(characterName);
+    const std::string fact(factText);
+
+    CharacterCard *card = nullptr;
+    for (auto &c : g_notebookCards) {
+        if (c.name == name) {
+            card = &c;
+            break;
+        }
+    }
+    if (!card) {
+        g_notebookCards.push_back({name, {}});
+        card = &g_notebookCards.back();
+    }
+    for (auto &existing : card->facts) {
+        if (existing.text == fact) {
+            existing.crossed = crossed;
+            return;
+        }
+    }
+    card->facts.push_back({fact, crossed});
+}
+
 EXPORT void UnlockAchievement(const char *id, const char *title, const char *description)
 {
     if (!id || id[0] == '\0' || !title || title[0] == '\0')
@@ -1417,6 +1444,18 @@ EXPORT void UnlockAchievement(const char *id, const char *title, const char *des
     g_toastSubtitle = achDesc;
     g_toastTimer = 4.4f;
     g_toastIsAchievement = true;
+}
+
+EXPORT void LoadAchievementSilent(const char *id, const char *title, const char *description)
+{
+    if (!id || id[0] == '\0' || !title || title[0] == '\0')
+        return;
+    const std::string achId(id);
+    for (const auto &a : g_achievements) {
+        if (a.id == achId)
+            return;
+    }
+    g_achievements.push_back({achId, std::string(title), std::string(description ? description : "")});
 }
 
 EXPORT void UpdateChoices(const char *c1, const char *c2, const char *c3, const char *c4)
@@ -1792,6 +1831,18 @@ EXPORT bool TickEngine(float deltaTime)
                     const UiRect modal{std::round((width - panelW) * 0.5f),
                                        std::round((height - panelH) * 0.5f), panelW, panelH};
                     const UiRect closeBtn{modal.left + modal.width - 116.0f, modal.top + 22.0f, 88.0f, 36.0f};
+                    if (g_supportOpen) {
+                        const UiRect boostyRect{modal.left + 28.0f, modal.top + 114.0f, modal.width - 56.0f, 92.0f};
+                        const UiRect daRect{modal.left + 28.0f, modal.top + 224.0f, modal.width - 56.0f, 92.0f};
+                        if (boostyRect.contains(mouseX, mouseY)) {
+                            if (g_uiActionCallback) g_uiActionCallback(971);
+                            continue;
+                        }
+                        if (daRect.contains(mouseX, mouseY)) {
+                            if (g_uiActionCallback) g_uiActionCallback(972);
+                            continue;
+                        }
+                    }
                     if (!modal.contains(mouseX, mouseY) || closeBtn.contains(mouseX, mouseY)) {
                         g_achievementsOpen = false;
                         g_supportOpen = false;
@@ -2302,17 +2353,24 @@ EXPORT bool TickEngine(float deltaTime)
             DrawShadowedLabel(*g_window, "ПОДДЕРЖАТЬ АВТОРОВ",
                               modal.left + 28.0f, modal.top + 22.0f, 24, sf::Color(246, 247, 250),
                               sf::Color(0, 0, 0, 175), 1.5f, true);
-            DrawLabel(*g_window, "Спасибо, что играете в «Осколки Прошлого»! Ваша поддержка помогает развивать игру.",
+            DrawLabel(*g_window, "Нажмите на карточку, чтобы открыть страницу поддержки в браузере",
                       modal.left + 28.0f, modal.top + 62.0f, 14, sf::Color(186, 192, 206));
-            DrawStyledPanel(*g_window, {modal.left + 28.0f, modal.top + 114.0f, modal.width - 56.0f, 92.0f}, 12.0f,
-                            sf::Color(26, 28, 38, 238), sf::Color(menuAccent.r, menuAccent.g, menuAccent.b, 190), 1.5f, 2.0f);
-            DrawLabel(*g_window, "Boosty (эксклюзивные постеры, ранние главы и саундтрек)", modal.left + 48.0f, modal.top + 130.0f, 16, sf::Color::White, true);
-            DrawLabel(*g_window, "boosty.to/mygamenovella  —  эксклюзивный контент для подписчиков", modal.left + 48.0f, modal.top + 162.0f, 14, sf::Color(235, 110, 128));
 
-            DrawStyledPanel(*g_window, {modal.left + 28.0f, modal.top + 224.0f, modal.width - 56.0f, 92.0f}, 12.0f,
-                            sf::Color(26, 28, 38, 238), sf::Color(232, 176, 88, 190), 1.5f, 2.0f);
+            const UiRect boostyRect{modal.left + 28.0f, modal.top + 114.0f, modal.width - 56.0f, 92.0f};
+            const bool boostyHov = boostyRect.contains(mouseX, mouseY);
+            DrawStyledPanel(*g_window, boostyRect, 12.0f,
+                            boostyHov ? sf::Color(44, 28, 38, 246) : sf::Color(26, 28, 38, 238),
+                            sf::Color(menuAccent.r, menuAccent.g, menuAccent.b, boostyHov ? 255 : 190), boostyHov ? 2.2f : 1.5f, 3.0f);
+            DrawLabel(*g_window, "Boosty (эксклюзивные постеры, ранние главы и саундтрек)", modal.left + 48.0f, modal.top + 130.0f, 16, sf::Color::White, true);
+            DrawLabel(*g_window, "boosty.to/mygamenovella  —  нажмите, чтобы открыть", modal.left + 48.0f, modal.top + 162.0f, 14, sf::Color(235, 110, 128));
+
+            const UiRect daRect{modal.left + 28.0f, modal.top + 224.0f, modal.width - 56.0f, 92.0f};
+            const bool daHov = daRect.contains(mouseX, mouseY);
+            DrawStyledPanel(*g_window, daRect, 12.0f,
+                            daHov ? sf::Color(42, 34, 24, 246) : sf::Color(26, 28, 38, 238),
+                            sf::Color(232, 176, 88, daHov ? 255 : 190), daHov ? 2.2f : 1.5f, 3.0f);
             DrawLabel(*g_window, "DonationAlerts (разовая поддержка команды)", modal.left + 48.0f, modal.top + 240.0f, 16, sf::Color::White, true);
-            DrawLabel(*g_window, "donationalerts.com/r/mygamenovella  —  помощь на разработку и звук", modal.left + 48.0f, modal.top + 272.0f, 14, sf::Color(242, 194, 102));
+            DrawLabel(*g_window, "donationalerts.com/r/mygamenovella  —  нажмите, чтобы открыть", modal.left + 48.0f, modal.top + 272.0f, 14, sf::Color(242, 194, 102));
         }
     }
 

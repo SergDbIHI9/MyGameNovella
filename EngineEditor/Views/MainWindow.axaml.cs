@@ -1550,6 +1550,43 @@ namespace EngineEditor.Views
                         QueueRuntimeAction(() => Engine.FlashScreen(color, 0.5f));
                         Console.WriteLine($"[VFX] Вспышка цветом {color}");
                         break;
+
+                    case "noteadd":
+                        {
+                            string[] noteParts = arg.Split('|', 2);
+                            if (noteParts.Length == 2)
+                            {
+                                string charKey = noteParts[0].Trim();
+                                string factVal = noteParts[1].Trim();
+                                QueueRuntimeAction(() => Engine.AddNotebookNote(charKey, factVal));
+                            }
+                        }
+                        break;
+
+                    case "notecross":
+                        {
+                            string[] noteParts = arg.Split('|', 2);
+                            if (noteParts.Length == 2)
+                            {
+                                string charKey = noteParts[0].Trim();
+                                string factVal = noteParts[1].Trim();
+                                QueueRuntimeAction(() => Engine.CrossNotebookNote(charKey, factVal));
+                            }
+                        }
+                        break;
+
+                    case "achievement":
+                        {
+                            string[] achParts = arg.Split('|', 3);
+                            if (achParts.Length >= 2)
+                            {
+                                string achId = achParts[0].Trim();
+                                string achTitle = achParts[1].Trim();
+                                string achDesc = achParts.Length >= 3 ? achParts[2].Trim() : "";
+                                QueueRuntimeAction(() => Engine.UnlockAchievement(achId, achTitle, achDesc));
+                            }
+                        }
+                        break;
                     default:
                         SetProjectStatus($"Неизвестная системная команда: '{systemCommand}'.", isError: true);
                         break;

@@ -86,6 +86,39 @@ static std::array<std::string, 6> g_saveSlotDescriptions;
 static std::array<bool, 6> g_saveSlotExists{};
 static std::vector<MenuParticle> g_menuParticles;
 
+// Investigation Notebook (character cards with strikethrough facts) & Achievements
+struct NotebookFact
+{
+    std::string text;
+    bool crossed = false;
+};
+
+struct CharacterCard
+{
+    std::string name;
+    std::vector<NotebookFact> facts;
+};
+
+struct AchievementEntry
+{
+    std::string id;
+    std::string title;
+    std::string description;
+};
+
+static std::vector<CharacterCard> g_notebookCards;
+static bool g_notebookOpen = false;
+static std::size_t g_selectedCardIndex = 0;
+
+static std::vector<AchievementEntry> g_achievements;
+static bool g_achievementsOpen = false;
+static bool g_supportOpen = false;
+
+static std::string g_toastTitle;
+static std::string g_toastSubtitle;
+static float g_toastTimer = 0.0f;
+static bool g_toastIsAchievement = false;
+
 static float g_targetCharX = 0.0f;
 static float g_targetCharY = 0.0f;
 static bool g_hasCharacter = false;
@@ -374,11 +407,11 @@ static UiRect GetDialogueBounds(float width, float height)
 
 static std::vector<UiRect> GetToolbarButtons(float width)
 {
-    constexpr float buttonWidth = 90.0f;
-    constexpr float buttonGap = 8.0f;
+    constexpr float buttonWidth = 84.0f;
+    constexpr float buttonGap = 7.0f;
     constexpr float buttonHeight = 36.0f;
-    constexpr float rightMargin = 26.0f;
-    constexpr std::size_t buttonCount = 7;
+    constexpr float rightMargin = 24.0f;
+    constexpr std::size_t buttonCount = 8;
     const float totalWidth = static_cast<float>(buttonCount) * buttonWidth +
         static_cast<float>(buttonCount - 1) * buttonGap;
     const float left = std::max(16.0f, width - rightMargin - totalWidth);
@@ -637,18 +670,20 @@ static std::vector<MainMenuItem> GetMainMenuItems(float width, float height)
     std::vector<MainMenuItem> items;
     const float left = std::max(48.0f, width * 0.06f);
     const float buttonWidth = std::min(340.0f, width * 0.34f);
-    const float buttonHeight = 52.0f;
-    const float gap = 14.0f;
+    const float buttonHeight = 46.0f;
+    const float gap = 10.0f;
 
     std::vector<std::pair<std::string, int>> entries;
     if (g_hasActiveGame)
         entries.push_back({"ПРОДОЛЖИТЬ", 11});
     entries.push_back({"НОВАЯ ИГРА", 10});
     entries.push_back({"ЗАГРУЗИТЬ", 12});
+    entries.push_back({"ДОСТИЖЕНИЯ", 98});
     entries.push_back({"НАСТРОЙКИ", 99});
+    entries.push_back({"ПОДДЕРЖАТЬ АВТОРОВ", 97});
     entries.push_back({"ВЫХОД", 13});
 
-    const float startY = std::round(std::max(210.0f, height * 0.36f));
+    const float startY = std::round(std::max(196.0f, height * 0.31f));
     for (std::size_t i = 0; i < entries.size(); ++i) {
         MainMenuItem item;
         item.label = entries[i].first;
@@ -712,6 +747,9 @@ static void UpdateVFX(float dt)
     }
     if (g_sceneFadeAlpha > 0.0f) {
         g_sceneFadeAlpha = std::max(0.0f, g_sceneFadeAlpha - safeDt * 2.8f);
+    }
+    if (g_toastTimer > 0.0f) {
+        g_toastTimer = std::max(0.0f, g_toastTimer - safeDt);
     }
 
     // Update floating background particles
@@ -818,6 +856,15 @@ static void ResetRuntimeSessionState()
     g_isFadingOut = false;
     g_fadeTimer = 0.0f;
     g_fadeDuration = 0.0f;
+
+    g_notebookCards.clear();
+    g_notebookOpen = false;
+    g_selectedCardIndex = 0;
+    g_achievementsOpen = false;
+    g_supportOpen = false;
+    g_toastTimer = 0.0f;
+    g_toastTitle.clear();
+    g_toastSubtitle.clear();
 }
 
 static void ApplySliderValue(int sliderIndex, float mouseX, const UiRect &panel)
@@ -1296,6 +1343,82 @@ EXPORT void AddDialogueHistory(const char *speaker, const char *text)
         g_dialogueHistory.erase(g_dialogueHistory.begin());
 }
 
+EXPORT void AddNotebookNote(const char *characterName, const char *factText)
+{
+    if (!characterName || characterName[0] == '\0' || !factText || factText[0] == '\0')
+        return;
+    const std::string name(characterName);
+    const std::string fact(factText);
+
+    CharacterCard *card = nullptr;
+    for (auto &c : g_notebookCards) {
+        if (c.name == name) {
+            card = &c;
+            break;
+        }
+    }
+    if (!card) {
+        g_notebookCards.push_back({name, {}});
+        card = &g_notebookCards.back();
+    }
+    for (const auto &existing : card->facts) {
+        if (existing.text == fact)
+            return;
+    }
+    card->facts.push_back({fact, false});
+    g_toastTitle = "БЛОКНОТ ОБНОВЛЁН: " + name;
+    g_toastSubtitle = fact;
+    g_toastTimer = 3.6f;
+    g_toastIsAchievement = false;
+}
+
+EXPORT void CrossNotebookNote(const char *characterName, const char *factText)
+{
+    if (!characterName || characterName[0] == '\0' || !factText || factText[0] == '\0')
+        return;
+    const std::string name(characterName);
+    const std::string needle(factText);
+
+    for (auto &c : g_notebookCards) {
+        if (c.name != name) continue;
+        for (auto &f : c.facts) {
+            if (!f.crossed && (f.text == needle || f.text.find(needle) != std::string::npos)) {
+                f.crossed = true;
+                g_toastTitle = "ФАКТ ПЕРЕЧЁРКНУТ: " + name;
+                g_toastSubtitle = f.text;
+                g_toastTimer = 3.8f;
+                g_toastIsAchievement = false;
+                return;
+            }
+        }
+    }
+}
+
+EXPORT void ClearNotebook()
+{
+    g_notebookCards.clear();
+    g_notebookOpen = false;
+    g_selectedCardIndex = 0;
+}
+
+EXPORT void UnlockAchievement(const char *id, const char *title, const char *description)
+{
+    if (!id || id[0] == '\0' || !title || title[0] == '\0')
+        return;
+    const std::string achId(id);
+    for (const auto &a : g_achievements) {
+        if (a.id == achId)
+            return;
+    }
+    const std::string achTitle(title);
+    const std::string achDesc(description ? description : "");
+    g_achievements.push_back({achId, achTitle, achDesc});
+    g_toastTitle = "ДОСТИЖЕНИЕ: " + achTitle;
+    g_toastSubtitle = achDesc;
+    g_toastTimer = 4.4f;
+    g_toastIsAchievement = true;
+}
+
 EXPORT void UpdateChoices(const char *c1, const char *c2, const char *c3, const char *c4)
 {
     g_choices.clear();
@@ -1522,7 +1645,11 @@ EXPORT bool TickEngine(float deltaTime)
 
             if (g_screenMode == ScreenMode::MainMenu) {
                 if (keyEvent->code == sf::Keyboard::Key::Escape) {
-                    if (g_saveMenuMode != 0) {
+                    if (g_achievementsOpen) {
+                        g_achievementsOpen = false;
+                    } else if (g_supportOpen) {
+                        g_supportOpen = false;
+                    } else if (g_saveMenuMode != 0) {
                         if (g_uiActionCallback) g_uiActionCallback(8);
                         else g_saveMenuMode = 0;
                     } else if (g_hasActiveGame) {
@@ -1530,6 +1657,16 @@ EXPORT bool TickEngine(float deltaTime)
                         if (g_uiActionCallback) g_uiActionCallback(11);
                     }
                 }
+                continue;
+            }
+
+            if (keyEvent->code == sf::Keyboard::Key::N) {
+                g_notebookOpen = !g_notebookOpen;
+                if (g_notebookOpen) g_uiState &= ~UI_HISTORY_OPEN;
+                continue;
+            }
+            if (keyEvent->code == sf::Keyboard::Key::Escape && g_notebookOpen) {
+                g_notebookOpen = false;
                 continue;
             }
 
@@ -1649,6 +1786,19 @@ EXPORT bool TickEngine(float deltaTime)
 
             // Main Menu input
             if (g_screenMode == ScreenMode::MainMenu) {
+                if (g_achievementsOpen || g_supportOpen) {
+                    const float panelW = std::min(780.0f, width - 64.0f);
+                    const float panelH = std::min(540.0f, height - 80.0f);
+                    const UiRect modal{std::round((width - panelW) * 0.5f),
+                                       std::round((height - panelH) * 0.5f), panelW, panelH};
+                    const UiRect closeBtn{modal.left + modal.width - 116.0f, modal.top + 22.0f, 88.0f, 36.0f};
+                    if (!modal.contains(mouseX, mouseY) || closeBtn.contains(mouseX, mouseY)) {
+                        g_achievementsOpen = false;
+                        g_supportOpen = false;
+                    }
+                    continue;
+                }
+
                 const auto items = GetMainMenuItems(width, height);
                 for (const auto &item : items) {
                     if (!item.bounds.contains(mouseX, mouseY))
@@ -1657,6 +1807,10 @@ EXPORT bool TickEngine(float deltaTime)
                     if (item.actionCode == 99) {
                         g_settingsReturnMode = ScreenMode::MainMenu;
                         g_screenMode = ScreenMode::Settings;
+                    } else if (item.actionCode == 98) {
+                        g_achievementsOpen = true;
+                    } else if (item.actionCode == 97) {
+                        g_supportOpen = true;
                     } else if (item.actionCode == 13) {
                         if (g_uiActionCallback) g_uiActionCallback(13);
                         g_window->close();
@@ -1666,6 +1820,9 @@ EXPORT bool TickEngine(float deltaTime)
                         g_sceneFadeAlpha = 0.75f;
                         if (g_uiActionCallback) g_uiActionCallback(11);
                     } else if (item.actionCode == 10) {
+                        g_notebookCards.clear();
+                        g_notebookOpen = false;
+                        g_selectedCardIndex = 0;
                         g_hasActiveGame = true;
                         g_screenMode = ScreenMode::Playing;
                         g_sceneFadeAlpha = 0.9f;
@@ -1678,12 +1835,37 @@ EXPORT bool TickEngine(float deltaTime)
                 continue;
             }
 
+            // Investigation Notebook overlay input
+            if (g_notebookOpen) {
+                const float panelW = std::min(880.0f, width - 64.0f);
+                const float panelH = std::min(580.0f, height - 80.0f);
+                const UiRect nbPanel{std::round((width - panelW) * 0.5f),
+                                     std::round((height - panelH) * 0.5f), panelW, panelH};
+                const UiRect closeBtn{nbPanel.left + nbPanel.width - 116.0f, nbPanel.top + 22.0f, 88.0f, 36.0f};
+                if (!nbPanel.contains(mouseX, mouseY) || closeBtn.contains(mouseX, mouseY)) {
+                    g_notebookOpen = false;
+                    continue;
+                }
+                for (std::size_t idx = 0; idx < g_notebookCards.size(); ++idx) {
+                    const UiRect tabRect{nbPanel.left + 26.0f, nbPanel.top + 96.0f + static_cast<float>(idx) * 52.0f, 220.0f, 44.0f};
+                    if (tabRect.contains(mouseX, mouseY)) {
+                        g_selectedCardIndex = idx;
+                        break;
+                    }
+                }
+                continue;
+            }
+
             // Playing mode toolbar
             bool clickedToolbar = false;
             for (std::size_t index = 0; index < toolbarButtons.size(); ++index) {
                 if (!toolbarButtons[index].contains(mouseX, mouseY))
                     continue;
                 if (index == 6) {
+                    g_notebookOpen = !g_notebookOpen;
+                    if (g_notebookOpen) g_uiState &= ~UI_HISTORY_OPEN;
+                } else if (index == 7) {
+                    g_notebookOpen = false;
                     g_hasActiveGame = true;
                     g_screenMode = ScreenMode::MainMenu;
                     if (g_uiActionCallback) g_uiActionCallback(9);
@@ -1785,15 +1967,16 @@ EXPORT bool TickEngine(float deltaTime)
                                  sf::Color(8, 9, 13, 155));
         }
 
-        const std::array<std::string, 7> buttonLabels = {
-            "SAVE", "LOAD", "HISTORY", "AUTO", "HIDE UI", "SKIP", "MENU"
+        const std::array<std::string, 8> buttonLabels = {
+            "SAVE", "LOAD", "HISTORY", "AUTO", "HIDE UI", "SKIP", "NOTES", "MENU"
         };
         for (std::size_t index = 0; index < toolbarButtons.size(); ++index) {
             const bool hovered = toolbarButtons[index].contains(mouseX, mouseY);
             const bool active = (index == 3 && autoMode) ||
                                 (index == 4 && dialogueHidden) ||
-                                (index == 5 && (g_uiState & UI_SKIP_MODE) != 0);
-            DrawButton(*g_window, toolbarButtons[index], buttonLabels[index], hovered, active, themeAccent, 13);
+                                (index == 5 && (g_uiState & UI_SKIP_MODE) != 0) ||
+                                (index == 6 && g_notebookOpen);
+            DrawButton(*g_window, toolbarButtons[index], buttonLabels[index], hovered, active, themeAccent, 12);
         }
 
         if (!dialogueHidden) {
@@ -2007,6 +2190,130 @@ EXPORT bool TickEngine(float deltaTime)
                 }
             }
         }
+        // Investigation Notebook overlay (character cards with red strikethrough facts)
+        if (g_notebookOpen) {
+            sf::RectangleShape backdrop({width, height});
+            backdrop.setFillColor(sf::Color(8, 9, 13, 212));
+            g_window->draw(backdrop);
+
+            const float panelW = std::min(880.0f, width - 64.0f);
+            const float panelH = std::min(580.0f, height - 80.0f);
+            const UiRect nbPanel{std::round((width - panelW) * 0.5f),
+                                 std::round((height - panelH) * 0.5f), panelW, panelH};
+            DrawStyledPanel(*g_window, nbPanel, 16.0f,
+                            sf::Color(19, 21, 28, 250), windowOutline, 2.2f, 8.0f);
+            DrawShadowedLabel(*g_window, "БЛОКНОТ РАССЛЕДОВАНИЯ", nbPanel.left + 28.0f,
+                              nbPanel.top + 22.0f, 24, sf::Color(246, 247, 250),
+                              sf::Color(0, 0, 0, 175), 1.5f, true);
+            DrawLabel(*g_window, "Карточки персонажей  |  N или ESC — закрыть",
+                      nbPanel.left + 28.0f, nbPanel.top + 56.0f, 13, sf::Color(152, 158, 172));
+            const UiRect closeBtn{nbPanel.left + nbPanel.width - 116.0f, nbPanel.top + 22.0f, 88.0f, 36.0f};
+            DrawButton(*g_window, closeBtn, "ЗАКРЫТЬ", closeBtn.contains(mouseX, mouseY), false, themeAccent, 12);
+
+            if (g_notebookCards.empty()) {
+                DrawLabel(*g_window, "Пока нет записей. По мере прохождения здесь появятся карточки персонажей и улики.",
+                          nbPanel.left + 28.0f, nbPanel.top + 120.0f, 16, sf::Color(186, 192, 206));
+            } else {
+                if (g_selectedCardIndex >= g_notebookCards.size())
+                    g_selectedCardIndex = 0;
+
+                // Left column: Character tabs
+                for (std::size_t idx = 0; idx < g_notebookCards.size(); ++idx) {
+                    const UiRect tabRect{nbPanel.left + 26.0f, nbPanel.top + 96.0f + static_cast<float>(idx) * 52.0f, 220.0f, 44.0f};
+                    DrawButton(*g_window, tabRect, g_notebookCards[idx].name,
+                               tabRect.contains(mouseX, mouseY), idx == g_selectedCardIndex, themeAccent, 14);
+                }
+
+                // Right panel: Facts for selected character
+                const UiRect rightArea{nbPanel.left + 264.0f, nbPanel.top + 96.0f, nbPanel.width - 292.0f, nbPanel.height - 122.0f};
+                DrawStyledPanel(*g_window, rightArea, 12.0f, sf::Color(14, 16, 22, 235), sf::Color(70, 76, 92, 160), 1.2f, 0.0f);
+
+                const auto &card = g_notebookCards[g_selectedCardIndex];
+                DrawShadowedLabel(*g_window, card.name, rightArea.left + 22.0f, rightArea.top + 18.0f,
+                                  22, sf::Color(themeAccent.r, themeAccent.g, themeAccent.b),
+                                  sf::Color(0, 0, 0, 170), 1.2f, true);
+
+                float fy = rightArea.top + 60.0f;
+                const float maxFy = rightArea.top + rightArea.height - 20.0f;
+                if (g_font) {
+                    for (const auto &fact : card.facts) {
+                        if (fy + 24.0f > maxFy) break;
+                        const sf::String bullet = sf::String::fromUtf8(fact.text.begin(), fact.text.end());
+                        const auto lines = WrapText(bullet, *g_font, 15, rightArea.width - 52.0f, 3);
+                        for (std::size_t li = 0; li < lines.size(); ++li) {
+                            sf::Text lineText(*g_font, (li == 0 ? sf::String(U"• ") : sf::String(U"  ")) + lines[li], 15);
+                            lineText.setPosition({std::round(rightArea.left + 22.0f), std::round(fy)});
+                            lineText.setFillColor(fact.crossed ? sf::Color(126, 130, 142) : sf::Color(232, 236, 244));
+                            g_window->draw(lineText);
+
+                            if (fact.crossed) {
+                                const float strikeW = std::max(40.0f, lineText.getLocalBounds().size.x + 8.0f);
+                                sf::RectangleShape strike({strikeW, 2.0f});
+                                strike.setPosition({std::round(rightArea.left + 20.0f), std::round(fy + 10.0f)});
+                                strike.setFillColor(sf::Color(224, 58, 76, 235));
+                                g_window->draw(strike);
+                            }
+                            fy += 22.0f;
+                        }
+                        fy += 10.0f;
+                    }
+                }
+            }
+        }
+    }
+
+    // Main Menu modals: Achievements & Support Authors
+    if (g_screenMode == ScreenMode::MainMenu && (g_achievementsOpen || g_supportOpen)) {
+        sf::RectangleShape backdrop({width, height});
+        backdrop.setFillColor(sf::Color(8, 9, 13, 212));
+        g_window->draw(backdrop);
+
+        const float panelW = std::min(780.0f, width - 64.0f);
+        const float panelH = std::min(540.0f, height - 80.0f);
+        const UiRect modal{std::round((width - panelW) * 0.5f),
+                           std::round((height - panelH) * 0.5f), panelW, panelH};
+        const sf::Color menuAccent = g_menuAccentColor.value_or(themeAccent);
+        DrawStyledPanel(*g_window, modal, 16.0f, sf::Color(19, 21, 28, 250),
+                        sf::Color(menuAccent.r, menuAccent.g, menuAccent.b, 235), 2.2f, 8.0f);
+        const UiRect closeBtn{modal.left + modal.width - 116.0f, modal.top + 22.0f, 88.0f, 36.0f};
+        DrawButton(*g_window, closeBtn, "ЗАКРЫТЬ", closeBtn.contains(mouseX, mouseY), false, menuAccent, 12);
+
+        if (g_achievementsOpen) {
+            DrawShadowedLabel(*g_window, "ДОСТИЖЕНИЯ (" + std::to_string(g_achievements.size()) + ")",
+                              modal.left + 28.0f, modal.top + 22.0f, 24, sf::Color(246, 247, 250),
+                              sf::Color(0, 0, 0, 175), 1.5f, true);
+            DrawLabel(*g_window, "Внутриигровые достижения за прохождение и секретные ветки  |  ESC — закрыть",
+                      modal.left + 28.0f, modal.top + 56.0f, 13, sf::Color(152, 158, 172));
+            if (g_achievements.empty()) {
+                DrawLabel(*g_window, "Достижений пока нет. Начните игру, собирайте Осколки и открывайте концовки!",
+                          modal.left + 28.0f, modal.top + 120.0f, 16, sf::Color(190, 196, 210));
+            } else {
+                float ay = modal.top + 96.0f;
+                for (const auto &ach : g_achievements) {
+                    if (ay + 68.0f > modal.top + modal.height - 20.0f) break;
+                    DrawStyledPanel(*g_window, {modal.left + 28.0f, ay, modal.width - 56.0f, 64.0f}, 10.0f,
+                                    sf::Color(26, 28, 38, 238), sf::Color(232, 176, 88, 190), 1.5f, 2.0f);
+                    DrawLabel(*g_window, ach.title, modal.left + 46.0f, ay + 10.0f, 16, sf::Color(242, 194, 102), true);
+                    DrawLabel(*g_window, ach.description, modal.left + 46.0f, ay + 34.0f, 13, sf::Color(210, 216, 228));
+                    ay += 74.0f;
+                }
+            }
+        } else if (g_supportOpen) {
+            DrawShadowedLabel(*g_window, "ПОДДЕРЖАТЬ АВТОРОВ",
+                              modal.left + 28.0f, modal.top + 22.0f, 24, sf::Color(246, 247, 250),
+                              sf::Color(0, 0, 0, 175), 1.5f, true);
+            DrawLabel(*g_window, "Спасибо, что играете в «Осколки Прошлого»! Ваша поддержка помогает развивать игру.",
+                      modal.left + 28.0f, modal.top + 62.0f, 14, sf::Color(186, 192, 206));
+            DrawStyledPanel(*g_window, {modal.left + 28.0f, modal.top + 114.0f, modal.width - 56.0f, 92.0f}, 12.0f,
+                            sf::Color(26, 28, 38, 238), sf::Color(menuAccent.r, menuAccent.g, menuAccent.b, 190), 1.5f, 2.0f);
+            DrawLabel(*g_window, "Boosty (эксклюзивные постеры, ранние главы и саундтрек)", modal.left + 48.0f, modal.top + 130.0f, 16, sf::Color::White, true);
+            DrawLabel(*g_window, "boosty.to/mygamenovella  —  эксклюзивный контент для подписчиков", modal.left + 48.0f, modal.top + 162.0f, 14, sf::Color(235, 110, 128));
+
+            DrawStyledPanel(*g_window, {modal.left + 28.0f, modal.top + 224.0f, modal.width - 56.0f, 92.0f}, 12.0f,
+                            sf::Color(26, 28, 38, 238), sf::Color(232, 176, 88, 190), 1.5f, 2.0f);
+            DrawLabel(*g_window, "DonationAlerts (разовая поддержка команды)", modal.left + 48.0f, modal.top + 240.0f, 16, sf::Color::White, true);
+            DrawLabel(*g_window, "donationalerts.com/r/mygamenovella  —  помощь на разработку и звук", modal.left + 48.0f, modal.top + 272.0f, 14, sf::Color(242, 194, 102));
+        }
     }
 
     // Save / Load modal overlay (works over both Playing and MainMenu)
@@ -2073,6 +2380,35 @@ EXPORT bool TickEngine(float deltaTime)
         currentColor.a = static_cast<std::uint8_t>(255.0f * alphaFactor);
         flashOverlay.setFillColor(currentColor);
         g_window->draw(flashOverlay);
+    }
+
+    // Toast notification for Notebook updates & Achievements
+    if (g_toastTimer > 0.0f && !g_toastTitle.empty()) {
+        const float fadeAlpha = std::clamp(g_toastTimer < 0.5f ? (g_toastTimer / 0.5f) : 1.0f, 0.0f, 1.0f);
+        const float toastW = std::min(440.0f, width - 48.0f);
+        const float toastH = 68.0f;
+        const UiRect toastRect{std::round(width - toastW - 24.0f), 68.0f, toastW, toastH};
+        const sf::Color border = g_toastIsAchievement
+            ? sf::Color(238, 186, 90, static_cast<std::uint8_t>(245 * fadeAlpha))
+            : sf::Color(themeAccent.r, themeAccent.g, themeAccent.b, static_cast<std::uint8_t>(240 * fadeAlpha));
+        DrawStyledPanel(*g_window, toastRect, 12.0f,
+                        sf::Color(18, 20, 28, static_cast<std::uint8_t>(242 * fadeAlpha)),
+                        border, 2.0f, 4.0f);
+        DrawLabel(*g_window, g_toastTitle, toastRect.left + 16.0f, toastRect.top + 10.0f, 13,
+                  g_toastIsAchievement
+                      ? sf::Color(246, 204, 112, static_cast<std::uint8_t>(255 * fadeAlpha))
+                      : sf::Color(242, 112, 132, static_cast<std::uint8_t>(255 * fadeAlpha)),
+                  true);
+        if (!g_toastSubtitle.empty() && g_font) {
+            const sf::String sub = sf::String::fromUtf8(g_toastSubtitle.begin(), g_toastSubtitle.end());
+            const auto subLines = WrapText(sub, *g_font, 13, toastRect.width - 32.0f, 1);
+            if (!subLines.empty()) {
+                sf::Text subText(*g_font, subLines[0], 13);
+                subText.setPosition({std::round(toastRect.left + 16.0f), std::round(toastRect.top + 34.0f)});
+                subText.setFillColor(sf::Color(226, 230, 238, static_cast<std::uint8_t>(255 * fadeAlpha)));
+                g_window->draw(subText);
+            }
+        }
     }
 
     if (!g_pendingScreenshotPath.empty()) {

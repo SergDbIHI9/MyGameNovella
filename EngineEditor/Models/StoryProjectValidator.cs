@@ -202,6 +202,21 @@ namespace EngineEditor.Models
                     if (hexColor.Length != 6 || !uint.TryParse(hexColor, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _))
                         AddError("цвет вспышки должен иметь формат #RRGGBB.");
                     break;
+                case "noteadd":
+                case "notecross":
+                    {
+                        string[] noteParts = argument.Split('|', 2);
+                        if (noteParts.Length < 2 || string.IsNullOrWhiteSpace(noteParts[0]) || string.IsNullOrWhiteSpace(noteParts[1]))
+                            AddError($"команда {command} ожидает формат «Персонаж | Факт».");
+                    }
+                    break;
+                case "achievement":
+                    {
+                        string[] achParts = argument.Split('|', 3);
+                        if (achParts.Length < 2 || string.IsNullOrWhiteSpace(achParts[0]) || string.IsNullOrWhiteSpace(achParts[1]))
+                            AddError("команда achievement ожидает формат «id | Название | Описание».");
+                    }
+                    break;
                 default:
                     AddError($"неизвестная команда «{parts[0].Trim()}».");
                     break;

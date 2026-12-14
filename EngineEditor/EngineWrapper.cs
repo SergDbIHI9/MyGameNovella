@@ -113,6 +113,25 @@ namespace EngineEditor
             [MarshalAs(UnmanagedType.LPUTF8Str)] string text);
 
         [DllImport("EngineCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void AddNotebookNote(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string characterName,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string factText);
+
+        [DllImport("EngineCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void CrossNotebookNote(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string characterName,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string factText);
+
+        [DllImport("EngineCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void ClearNotebook();
+
+        [DllImport("EngineCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void UnlockAchievement(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string id,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string title,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string description);
+
+        [DllImport("EngineCore.dll", CallingConvention = CallingConvention.Cdecl)]
         public static extern void SetFontSize(int size);
 
         [DllImport("EngineCore.dll", CallingConvention = CallingConvention.Cdecl)]

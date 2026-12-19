@@ -209,6 +209,8 @@ static constexpr int UI_AUTO_MODE = 2;
 static constexpr int UI_SKIP_MODE = 4;
 static constexpr int UI_HISTORY_OPEN = 8;
 
+static constexpr float kTaskbarHeight = 52.0f;
+
 static void InitMenuParticles()
 {
     g_menuParticles.clear();
@@ -398,30 +400,52 @@ static std::vector<sf::String> WrapText(const sf::String &text, const sf::Font &
 static UiRect GetDialogueBounds(float width, float height)
 {
     const float margin = std::min(32.0f, width * 0.03f);
+    constexpr float toolbarReverse = 52.0f;
     const float panelHeight = std::min(228.0f, std::max(176.0f, height * 0.30f));
     return {std::round(margin),
-            std::round(height - panelHeight - margin),
+            std::round(height - panelHeight - margin - toolbarReverse),
             std::round(width - margin * 2.0f),
             std::round(panelHeight)};
 }
 
-static std::vector<UiRect> GetToolbarButtons(float width)
+static std::vector<UiRect> GetToolbarButtons(float width, float height)
 {
     constexpr float buttonWidth = 84.0f;
     constexpr float buttonGap = 7.0f;
     constexpr float buttonHeight = 36.0f;
-    constexpr float rightMargin = 24.0f;
     constexpr std::size_t buttonCount = 8;
     const float totalWidth = static_cast<float>(buttonCount) * buttonWidth +
         static_cast<float>(buttonCount - 1) * buttonGap;
-    const float left = std::max(16.0f, width - rightMargin - totalWidth);
+    const float left = std::round((width - totalWidth) * 0.5f);
+    const float top = std::round(height - kTaskbarHeight +
+    (kTaskbarHeight - buttonHeight) * 0.5f);
 
     std::vector<UiRect> buttons;
     buttons.reserve(buttonCount);
     for (std::size_t index = 0; index < buttonCount; ++index)
-        buttons.push_back({std::round(left + index * (buttonWidth + buttonGap)), 18.0f,
-                           buttonWidth, buttonHeight});
+        buttons.push_back({left + index * (buttonWidth + buttonGap), top,
+                          buttonWidth, buttonHeight});
     return buttons;
+}
+
+static void DrawToolBar(sf::RenderWindow &window, const sf::Color fillColor,
+                                sf::Color accentColor)
+{
+    const sf::Vector2u size = window.getSize();
+    const float width = static_cast<float>(size.x);
+    const float height = static_cast<float>(size.y);
+    const float barTop = height - kTaskbarHeight;
+
+    // Полупрозрачное тёмное полотно панели
+    sf::RectangleShape bar({ width, kTaskbarHeight });
+    bar.setPosition({0.0f, barTop});
+    bar.setFillColor(sf::Color(16, 18, 24, 232));
+    window.draw(bar);
+    // Тонкая акцентная линия сверху — как граница панели задач
+    sf::RectangleShape topLine({ width,2.0f });
+    topLine.setPosition({0.0f, barTop});
+    topLine.setFillColor(sf::Color(accentColor.r, accentColor.g, accentColor.b, 150));
+    window.draw(topLine);
 }
 
 static void DrawVerticalGradient(sf::RenderWindow &window, const UiRect &bounds,
@@ -1664,7 +1688,7 @@ EXPORT bool TickEngine(float deltaTime)
         ? UiRect{0.0f, height, width, 0.0f}
         : GetDialogueBounds(width, height);
     const std::vector<ChoiceLayout> &choiceLayouts = GetCachedChoiceLayouts(width, dialogueBounds);
-    const std::vector<UiRect> toolbarButtons = GetToolbarButtons(width);
+    const std::vector<UiRect> toolbarButtons = GetToolbarButtons(width, height);
 
     while (const std::optional<sf::Event> event = g_window->pollEvent())
     {
@@ -1929,6 +1953,9 @@ EXPORT bool TickEngine(float deltaTime)
             if (clickedToolbar)
                 continue;
 
+            if (mouseY >= height - kTaskbarHeight)
+                continue;
+
             if (historyOpen) {
                 if (g_uiActionCallback)
                     g_uiActionCallback(2);
@@ -2017,6 +2044,8 @@ EXPORT bool TickEngine(float deltaTime)
                                  sf::Color(8, 9, 13, 0),
                                  sf::Color(8, 9, 13, 155));
         }
+
+        DrawToolBar(*g_window, windowFill, themeAccent);
 
         const std::array<std::string, 8> buttonLabels = {
             "SAVE", "LOAD", "HISTORY", "AUTO", "HIDE UI", "SKIP", "NOTES", "MENU"

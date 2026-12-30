@@ -539,6 +539,19 @@
           }
         }
       },
+      "MoonSharp/2.0.0": {
+        "type": "package",
+        "compile": {
+          "lib/netstandard1.6/MoonSharp.Interpreter.dll": {
+            "related": ".deps.json;.pdb;.xml"
+          }
+        },
+        "runtime": {
+          "lib/netstandard1.6/MoonSharp.Interpreter.dll": {
+            "related": ".deps.json;.pdb;.xml"
+          }
+        }
+      },
       "SkiaSharp/3.119.4": {
         "type": "package",
         "dependencies": {
@@ -1419,6 +1432,34 @@
         "microsoft.io.recyclablememorystream.nuspec"
       ]
     },
+    "MoonSharp/2.0.0": {
+      "sha512": "uiAcRh7d+53k3xW9pFDJfAFVw4RnjHVCJG05M3oPAVEVwPtFavhg1H/IpC6So4X1j9kJlzuLlA3OghhPcIvc5A==",
+      "type": "package",
+      "path": "moonsharp/2.0.0",
+      "files": [
+        ".nupkg.metadata",
+        ".signature.p7s",
+        "lib/net35-client/MoonSharp.Interpreter.dll",
+        "lib/net35-client/MoonSharp.Interpreter.pdb",
+        "lib/net35-client/MoonSharp.Interpreter.xml",
+        "lib/net40-client/MoonSharp.Interpreter.dll",
+        "lib/net40-client/MoonSharp.Interpreter.pdb",
+        "lib/net40-client/MoonSharp.Interpreter.xml",
+        "lib/netcore/MoonSharp.Interpreter.deps.json",
+        "lib/netcore/MoonSharp.Interpreter.dll",
+        "lib/netcore/MoonSharp.Interpreter.pdb",
+        "lib/netcore/MoonSharp.Interpreter.xml",
+        "lib/netstandard1.6/MoonSharp.Interpreter.deps.json",
+        "lib/netstandard1.6/MoonSharp.Interpreter.dll",
+        "lib/netstandard1.6/MoonSharp.Interpreter.pdb",
+        "lib/netstandard1.6/MoonSharp.Interpreter.xml",
+        "lib/portable-net4+sl5+wp8+win8/MoonSharp.Interpreter.dll",
+        "lib/portable-net4+sl5+wp8+win8/MoonSharp.Interpreter.pdb",
+        "lib/portable-net4+sl5+wp8+win8/MoonSharp.Interpreter.xml",
+        "moonsharp.2.0.0.nupkg.sha512",
+        "moonsharp.nuspec"
+      ]
+    },
     "SkiaSharp/3.119.4": {
       "sha512": "53NOSUZ1Us+91Sm0uCkIivh/k7jOowRErZT2sIWwPFN9mLUvdxnE6rS4sWo4255+Rd2MWUSF+j0NMZHD6Cke+Q==",
       "type": "package",
@@ -1704,24 +1745,25 @@
       "Avalonia.Fonts.Inter >= 12.0.5",
       "Avalonia.Themes.Fluent >= 12.0.5",
       "AvaloniaUI.DiagnosticsSupport >= 2.2.3",
-      "CommunityToolkit.Mvvm >= 8.4.1"
+      "CommunityToolkit.Mvvm >= 8.4.1",
+      "MoonSharp >= 2.0.0"
     ]
   },
   "packageFolders": {
     "C:\\Users\\BloodShot\\.nuget\\packages\\": {},
-    "E:\\VS\\Components\\NuGetPackages": {}
+    "D:\\vs\\Components\\NuGetPackages": {}
   },
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "E:\\MyGameNovella\\EngineEditor\\EngineEditor.csproj",
+      "projectUniqueName": "D:\\MyGameNovella\\EngineEditor\\EngineEditor.csproj",
       "projectName": "EngineEditor",
-      "projectPath": "E:\\MyGameNovella\\EngineEditor\\EngineEditor.csproj",
+      "projectPath": "D:\\MyGameNovella\\EngineEditor\\EngineEditor.csproj",
       "packagesPath": "C:\\Users\\BloodShot\\.nuget\\packages\\",
-      "outputPath": "E:\\MyGameNovella\\EngineEditor\\obj\\",
+      "outputPath": "D:\\MyGameNovella\\EngineEditor\\obj\\",
       "projectStyle": "PackageReference",
       "fallbackFolders": [
-        "E:\\VS\\Components\\NuGetPackages"
+        "D:\\vs\\Components\\NuGetPackages"
       ],
       "configFilePaths": [
         "C:\\Users\\BloodShot\\AppData\\Roaming\\NuGet\\NuGet.Config",
@@ -1753,7 +1795,7 @@
         "auditLevel": "low",
         "auditMode": "direct"
       },
-      "SdkAnalysisLevel": "10.0.300"
+      "SdkAnalysisLevel": "10.0.400"
     },
     "frameworks": {
       "net9.0": {
@@ -1783,6 +1825,10 @@
           "CommunityToolkit.Mvvm": {
             "target": "Package",
             "version": "[8.4.1, )"
+          },
+          "MoonSharp": {
+            "target": "Package",
+            "version": "[2.0.0, )"
           }
         },
         "imports": [
@@ -1801,7 +1847,7 @@
             "privateAssets": "all"
           }
         },
-        "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.301/PortableRuntimeIdentifierGraph.json"
+        "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.401/PortableRuntimeIdentifierGraph.json"
       }
     }
   }

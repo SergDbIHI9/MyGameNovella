@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Осколки Прошлого &amp; MyGameNovella v0.9.4 — Официальный сайт</title>
+  <meta name="description" content="Детективно-мистическая визуальная новелла с 2D пиксельными головоломками и собственный визуальный движок MyGameNovella." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Живой фоновый холст с парящими осколками стекла и светлячками -->
+  <canvas id="bgShardsCanvas" aria-hidden="true"></canvas>
+
+  <!-- Навигация -->
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a href="#top" class="brand">
+        <span class="brand-shard">◆</span>
+        <span>ОСКОЛКИ ПРОШЛОГО</span>
+        <span class="version-badge">v0.9.4</span>
+      </a>
+      <nav class="nav-links" aria-label="Основная навигация">
+        <a href="#puzzle-demo">2D-Головоломка</a>
+        <a href="#notebook">Блокнот</a>
+        <a href="#characters">Персонажи</a>
+        <a href="#engine">Редактор</a>
+        <a href="#gallery">Арты и Обои</a>
+        <a href="#downloads" class="nav-cta">Скачать</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- HERO -->
+    <section class="hero">
+      <div class="hero-media">
+        <img src="assets/hero_banner.jpg" alt="Рен и Юна перед парящими осколками зеркала в туманном лесу" class="hero-img" />
+        <div class="hero-vignette"></div>
+      </div>
+
+      <div class="container hero-content">
+        <div class="hero-eyebrow">
+          <span class="pulse-dot"></span>
+          ОБНОВЛЕНИЕ v0.9.4 • 2D ПИКСЕЛЬНЫЕ ГОЛОВОЛОМКИ + РЕДАКТОР
+        </div>
+        <h1 class="hero-title">
+          ОСКОЛКИ<br />
+          <span class="accent-gradient">ПРОШЛОГО</span>
+        </h1>
+        <p class="hero-subtitle">
+          Мрачный психологический детектив о пропавшей сестре, Стеклянном Архиве и цене воспоминаний —
+          созданный на собственном движке <strong>MyGameNovella</strong> (C++17 / SFML 3.1 + C# / Avalonia).
+        </p>
+
+        <div class="hero-actions">
+          <a href="#downloads" class="btn btn-primary">
+            ⬇ Скачать тест игры и редактор
+          </a>
+          <a href="#puzzle-demo" class="btn btn-secondary">
+            🎮 Сыграть в 2D-головоломку
+          </a>
+          <button type="button" class="btn btn-ghost" id="openQaModalBtn">
+            ✓ Чеклист тестера
+          </button>
+        </div>
+
+        <div class="hero-stats">
+          <div class="stat-pill"><strong>102</strong><span>сюжетных узла</span></div>
+          <div class="stat-pill"><strong>3</strong><span>2D-головоломки</span></div>
+          <div class="stat-pill"><strong>4</strong><span>концовки</span></div>
+          <div class="stat-pill"><strong>6</strong><span>персонажей</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ИГРАБЕЛЬНАЯ 2D ПИКСЕЛЬНАЯ ГОЛОВОЛОМКА В БРАУЗЕРЕ -->
+    <section id="puzzle-demo" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-tag">НОВОЕ В v0.9.4 • PIXEL EXPLORATION</span>
+          <h2>2D-головоломки с исследованием комнат</h2>
+          <p>
+            В ключевые моменты расследования новелла переключается в пиксельный режим свободного перемещения
+            в духе <em>Omori</em>. Попробуйте мини-версию первой комнаты — <strong>Комнаты Юны</strong> — прямо в браузере!
+          </p>
+        </div>
+
+        <div class="puzzle-layout">
+          <!-- Левая карточка: концепт-арт и описание -->
+          <div class="card puzzle-info-card">
+            <div class="art-frame">
+              <img src="assets/pixel_puzzle_art.jpg" alt="Пиксельная иллюстрация комнаты Юны для 2D-головоломки" />
+              <span class="art-caption">Концепт 2D-режима • 240×160 pixel-perfect</span>
+            </div>
+            <div class="puzzle-lore">
+              <h3>Как это работает в движке</h3>
+              <ul class="feature-list">
+                <li><strong>3 встроенные комнаты:</strong> <em>Комната Юны</em> (поиск улик + секрет Мио), <em>Заброшенное святилище</em> и <em>Зал Трёх Зеркал</em> (хронологический порядок).</li>
+                <li><strong>Влияние на сюжет:</strong> найденный секретный рисунок автоматически выставляет переменную <code>HasMioDrawing = 1</code> и открывает скрытую встречу с Мио.</li>
+                <li><strong>Свой конструктор карт:</strong> в редакторе можно задать свою комнату <code>15×10</code> через пресет <code>custom</code>.</li>
+              </ul>
+              <div class="controls-legend">
+                <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Стрелки — ходьба</span>
+                <span><kbd>E</kbd> / <kbd>Пробел</kbd> — осмотреть</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Правая карточка: интерактивный HTML5 Canvas -->
+          <div class="card puzzle-game-card">
+            <div class="puzzle-hud">
+              <div>
+                <div class="hud-title">КОМНАТА ЮНЫ (БРАУЗЕРНОЕ ДЕМО)</div>
+                <div class="hud-sub" id="puzzleObjective">Улики: 0 / 2 • Секрет: не найден</div>
+              </div>
+              <button type="button" class="btn-mini" id="puzzleResetBtn">↻ Заново</button>
+            </div>
+
+            <div class="canvas-wrap">
+              <canvas id="puzzleCanvas" width="240" height="160" tabindex="0" aria-label="Интерактивная 2D пиксельная головоломка Комната Юны"></canvas>
+              <div class="puzzle-dialog hidden" id="puzzleDialog">
+                <div class="puzzle-dialog-title" id="puzzleDialogTitle">Комната Юны</div>
+                <div class="puzzle-dialog-body" id="puzzleDialogBody">Осмотри стол и найди ключ-кулон, чтобы открыть дверь.</div>
+                <div class="puzzle-dialog-hint">Нажмите [E] или кликните, чтобы продолжить</div>
+              </div>
+            </div>
+
+            <!-- Сенсорные / мышиные кнопки управления -->
+            <div class="puzzle-touch-bar">
+              <div class="dpad">
+                <button type="button" class="pad-btn" data-dir="up" aria-label="Вверх">▲</button>
+                <div class="dpad-mid">
+                  <button type="button" class="pad-btn" data-dir="left" aria-label="Влево">◀</button>
+                  <button type="button" class="pad-btn" data-dir="down" aria-label="Вниз">▼</button>
+                  <button type="button" class="pad-btn" data-dir="right" aria-label="Вправо">▶</button>
+                </div>
+              </div>
+              <div class="puzzle-status-right">
+                <div class="secret-badge" id="puzzleSecretBadge">Секрет Мио: ???</div>
+                <button type="button" class="btn btn-primary btn-interact" id="puzzleInteractBtn">
+                  [E] Осмотреть / Действие
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ИНТЕРАКТИВНЫЙ БЛОКНОТ РАССЛЕДОВАНИЯ -->
+    <section id="notebook" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-tag">ДЕТЕКТИВНАЯ МЕХАНИКА</span>
+          <h2>Живой Блокнот расследования</h2>
+          <p>
+            По ходу игры улики собираются в карточки персонажей. Когда новая правда опровергает старую версию,
+            факт перечёркивается красной чертой. Нажмите на любую запись ниже, чтобы проверить механику!
+          </p>
+        </div>
+
+        <div class="notebook-shell card">
+          <div class="notebook-tabs" id="notebookTabs" role="tablist">
+            <!-- Заполняется из app.js -->
+          </div>
+          <div class="notebook-body">
+            <div class="notebook-header">
+              <div>
+                <h3 id="nbCharName">Юна Асаи</h3>
+                <span class="nb-role" id="nbCharRole">Младшая сестра • Главная нить расследования</span>
+              </div>
+              <button type="button" class="btn-mini" id="nbRevealBtn">+ Открыть скрытую улику</button>
+            </div>
+            <ul class="nb-facts" id="nbFactsList">
+              <!-- Заполняется из app.js -->
+            </ul>
+            <p class="nb-tip">Совет: кликните по любой строке, чтобы перечеркнуть или восстановить факт (как команда <code>NoteCross:</code> в движке).</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ГАЛЕРЕЯ ПЕРСОНАЖЕЙ -->
+    <section id="characters" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-tag">ДОСЬЕ ПЕРСОНАЖЕЙ</span>
+          <h2>Герои «Осколков Прошлого»</h2>
+          <p>Шесть ключевых лиц, чьи судьбы и память переплетены со Стеклянным Архивом.</p>
+        </div>
+
+        <div class="characters-grid" id="charactersGrid">
+          <!-- Карточки рендерятся из app.js -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ДВИЖОК И РЕДАКТОР MYGAMENOVELLA -->
+    <section id="engine" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-tag">ДВИЖОК MYGAMENOVELLA v0.9.4</span>
+          <h2>Собственный визуальный редактор и C++ ядро</h2>
+          <p>
+            Движок создан с нуля для комфортной работы сценаристов и высокой производительности (60 FPS, HD MSAA 4x).
+            В v0.9.4 добавлены 2D-головоломки, два персонажа в кадре, погодные частицы и живая отладка переменных.
+          </p>
+        </div>
+
+        <div class="engine-showcase">
+          <div class="card screen-viewer">
+            <div class="screen-tabs" id="screenTabs">
+              <button type="button" class="screen-tab active" data-img="assets/editor.png" data-caption="Визуальный редактор графа: 5 типов узлов, инспектор, конструктор команд и Variables (Live)">Редактор графа</button>
+              <button type="button" class="screen-tab" data-img="assets/main_menu.png" data-caption="Кастомизируемое Главное меню: свои цвета, заголовки, достижения и экран поддержки авторов">Главное меню</button>
+              <button type="button" class="screen-tab" data-img="assets/gameplay_hd.png" data-caption="HD-окно новеллы (1280×720, MSAA 4x): плавный кроссфейд фонов, 2 персонажа, погода и Блокнот">Игровое окно</button>
+              <button type="button" class="screen-tab" data-img="assets/settings.png" data-caption="Настройки в реальном времени: громкость музыки и SFX, скорость печати, размер шрифта, полный экран">Настройки</button>
+            </div>
+            <div class="screen-frame">
+              <img id="engineScreenImg" src="assets/editor.png" alt="Скриншот редактора MyGameNovella" />
+            </div>
+            <p class="screen-caption" id="engineScreenCaption">
+              Визуальный редактор графа: 5 типов узлов, инспектор, конструктор команд и Variables (Live)
+            </p>
+          </div>
+
+          <div class="features-grid">
+            <div class="card feat-card">
+              <div class="feat-icon">🧭</div>
+              <h4>Узел 2D-головоломки</h4>
+              <p>Встраивайте пиксельные комнаты исследования прямо в ветку графа. Поддерживаются 3 пресета и собственный формат <code>custom</code>.</p>
+            </div>
+            <div class="card feat-card">
+              <div class="feat-icon">👥</div>
+              <h4>Два персонажа + Погода</h4>
+              <p>Второй спрайт в кадре с мягким затемнением фокуса, кроссфейд фонов 0.35 с и 4 погодных эффекта: дождь, туман, светлячки, осколки.</p>
+            </div>
+            <div class="card feat-card">
+              <div class="feat-icon">🧪</div>
+              <h4>Variables (Live) и Конструктор</h4>
+              <p>Вставка команд в один клик, редактирование переменных прямо во время теста игры и 35 автоматических тестов стабильности.</p>
+            </div>
+            <div class="card feat-card">
+              <div class="feat-icon">💾</div>
+              <h4>AutoSave, Блокнот, Lua</h4>
+              <p>Атомарные сохранения в 6 слотов, команда <code>AutoSave</code>, всплывающие тосты и безопасная Lua-песочница MoonSharp.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- СКАЧИВАНИЕ РЕДАКТОРА И ТЕСТОВОГО ФАЙЛА ИГРЫ -->
+    <section id="downloads" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-tag">СКАЧАТЬ • WINDOWS x64</span>
+          <h2>Редактор MyGameNovella и тест игры</h2>
+          <p>
+            Скачайте полный пакет редактора с игрой или отдельный первичный файл <code>ShardsOfThePast.novel</code> для тестирования.
+          </p>
+        </div>
+
+        <div class="downloads-grid">
+          <article class="card download-card featured">
+            <div class="dl-badge">ДЛЯ ИГРОКОВ • БЕЗ .NET</div>
+            <h3>Автономная демо-игра (Win64)</h3>
+            <p class="dl-meta"><code>ShardsOfThePast_Demo_Win64.zip</code> • Self-Contained Release</p>
+            <p>
+              Полностью готовая сборка игры <strong>«Осколки Прошлого»</strong> для любого ПК на Windows 10/11 (x64).
+              <strong>Не требует установки .NET 9</strong> — просто распакуйте и запустите <code>Play_ShardsOfThePast.bat</code>!
+            </p>
+            <ul class="dl-list">
+              <li>102 узла, 3 2D-головоломки, 4 концовки</li>
+              <li>Release-сборка <code>EngineCore.dll</code> + SFML 3.1</li>
+              <li>Включён <code>QA_CHECKLIST.md</code></li>
+            </ul>
+            <a href="https://github.com/SergDbIHI9/MyGameNovella/releases/download/v0.9.4-test/ShardsOfThePast_Demo_Win64.zip" class="btn btn-primary dl-btn">
+              ⬇ Скачать Игру (без .NET)
+            </a>
+          </article>
+
+          <article class="card download-card featured">
+            <div class="dl-badge secondary">РЕДАКТОР + ПЛЕЕР</div>
+            <h3>Редактор MyGameNovella v0.9.4</h3>
+            <p class="dl-meta"><code>MyGameNovella_Editor_v0.9.4_Win64.zip</code> • Компактный Release</p>
+            <p>
+              Визуальный редактор <strong>EngineEditor</strong>, плеер <strong>EnginePlayer</strong>, нативное ядро <code>EngineCore.dll</code>,
+              игра, все ассеты, полная документация <code>docs/</code> и батники запуска в 1 клик.
+            </p>
+            <ul class="dl-list">
+              <li><code>Open_Editor.bat</code> — редактор графа и 2D-узлов</li>
+              <li><code>Play_ShardsOfThePast.bat</code> — быстрый запуск игры</li>
+              <li>Требуется <a href="https://dotnet.microsoft.com/download/dotnet/9.0" target="_blank" rel="noopener">.NET 9 Desktop Runtime</a></li>
+            </ul>
+            <a href="https://github.com/SergDbIHI9/MyGameNovella/releases/download/v0.9.4-test/MyGameNovella_Editor_v0.9.4_Win64.zip" class="btn btn-secondary dl-btn">
+              ⬇ Скачать Редактор + Игру (.zip)
+            </a>
+          </article>
+
+          <article class="card download-card">
+            <div class="dl-badge secondary">ДЛЯ ТЕСТЕРОВ</div>
+            <h3>Тестовый пакет игры</h3>
+            <p class="dl-meta"><code>ShardsOfThePast_TestPack.zip</code> • ~11 MB</p>
+            <p>
+              Первичный файл сценария <code>ShardsOfThePast.novel</code> вместе со всей папкой <code>Assets/</code>
+              (спрайты, фоны, CG, музыка, SFX), инструкцией запуска и чеклистом тестирования.
+            </p>
+            <ul class="dl-list">
+              <li>3 встроенные 2D-головоломки в сюжете</li>
+              <li>4 концовки + секретный персонаж Мио</li>
+              <li>Готово для открытия в редакторе</li>
+            </ul>
+            <a href="https://github.com/SergDbIHI9/MyGameNovella/releases/download/v0.9.4-test/ShardsOfThePast_TestPack.zip" class="btn btn-ghost dl-btn">
+              ⬇ Скачать Тестовый пакет (.zip)
+            </a>
+          </article>
+
+          <article class="card download-card">
+            <div class="dl-badge tertiary">ТОЛЬКО СЦЕНАРИЙ</div>
+            <h3>Первичный файл .novel</h3>
+            <p class="dl-meta"><code>ShardsOfThePast.novel</code> • 0.22 MB • JSON v1</p>
+            <p>
+              Чистый файл проекта игры для тех, у кого редактор и ресурсы уже установлены.
+              Удобно открывать напрямую через <strong>File → Open</strong> в EngineEditor.
+            </p>
+            <ul class="dl-list">
+              <li>Валидация: 0 ошибок, 0 предупреждений</li>
+              <li>Поддержка погоды, 2 персонажей и 2D-комнат</li>
+              <li>Автосохранения в слот 6 по главам</li>
+            </ul>
+            <a href="downloads/ShardsOfThePast.novel" download class="btn btn-ghost dl-btn">
+              ⬇ Скачать ShardsOfThePast.novel
+            </a>
+          </article>
+        </div>
+
+        <div class="card install-steps">
+          <div class="install-steps-head">
+            <h4>Быстрая инструкция для тестеров</h4>
+            <a href="https://github.com/SergDbIHI9/MyGameNovella/issues/new?template=bug_report.md" target="_blank" rel="noopener" class="btn btn-primary btn-sm">
+              🐛 Сообщить о баге (GitHub Issues)
+            </a>
+          </div>
+          <ol>
+            <li>Если хотите <strong>только протестировать игру</strong> — скачайте <strong>ShardsOfThePast_Demo_Win64.zip</strong>, распакуйте и запустите <code>Play_ShardsOfThePast.bat</code> (.NET устанавливать не нужно!).</li>
+            <li>Если хотите проверить <strong>визуальный редактор</strong> — скачайте <strong>MyGameNovella_Editor_v0.9.4_Win64.zip</strong> (потребуется <a href="https://dotnet.microsoft.com/download/dotnet/9.0" target="_blank" rel="noopener">.NET 9 Desktop Runtime</a>) и запустите <code>Open_Editor.bat</code>.</li>
+            <li>Пройдите пункты из <button type="button" class="link-btn" id="openQaModalBtn2">Чеклиста тестирования (QA)</button> и отправьте найденные замечания через кнопку <strong>«Сообщить о баге»</strong>.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- ГАЛЕРЕЯ ИЛЛЮСТРАЦИЙ И ОБОЕВ -->
+    <section id="gallery" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-tag">АРТБУК И ОБОИ</span>
+          <h2>Иллюстрации мира игры</h2>
+          <p>Нажмите на любую иллюстрацию, чтобы открыть в полном размере или сохранить на рабочий стол.</p>
+        </div>
+
+        <div class="gallery-grid" id="galleryGrid">
+          <!-- Заполняется из app.js -->
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ФУТЕР И ПОДДЕРЖКА АВТОРОВ -->
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-col">
+        <div class="brand">
+          <span class="brand-shard">◆</span>
+          <span>ОСКОЛКИ ПРОШЛОГО</span>
+        </div>
+        <p class="footer-desc">
+          Инди-новелла и открытый движок визуальных новелл MyGameNovella v0.9.4.
+          Спасибо каждому тестеру и игроку за обратную связь!
+        </p>
+      </div>
+      <div class="footer-col">
+        <h4>Документация</h4>
+        <ul class="footer-links">
+          <li><a href="https://github.com/SergDbIHI9/MyGameNovella/blob/main/docs/INDEX.md" target="_blank" rel="noopener">Обзор документации (INDEX.md)</a></li>
+          <li><a href="https://github.com/SergDbIHI9/MyGameNovella/blob/main/docs/EDITOR_GUIDE.md" target="_blank" rel="noopener">Руководство редактора</a></li>
+          <li><a href="https://github.com/SergDbIHI9/MyGameNovella/blob/main/docs/API_REFERENCE.md" target="_blank" rel="noopener">Справочник API и Lua</a></li>
+          <li><a href="https://github.com/SergDbIHI9/MyGameNovella/blob/main/docs/QA_CHECKLIST.md" target="_blank" rel="noopener">Чеклист тестировщика</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Поддержать авторов и баг-трекер</h4>
+        <div class="support-buttons">
+          <a href="https://boosty.to/mygamenovella" target="_blank" rel="noopener" class="support-pill boosty">Boosty</a>
+          <a href="https://www.donationalerts.com/r/mygamenovella" target="_blank" rel="noopener" class="support-pill da">DonationAlerts</a>
+          <a href="https://github.com/SergDbIHI9/MyGameNovella" target="_blank" rel="noopener" class="support-pill gh">GitHub</a>
+          <a href="https://github.com/SergDbIHI9/MyGameNovella/issues/new?template=bug_report.md" target="_blank" rel="noopener" class="support-pill gh">🐛 Баг-репорт</a>
+        </div>
+      </div>
+    </div>
+    <div class="container footer-bottom">
+      <span>© 2026 MyGameNovella Team • «Осколки Прошлого» v0.9.4</span>
+      <span>Сделано на C++17 / SFML 3.1 + C# / Avalonia</span>
+    </div>
+  </footer>
+
+  <!-- МОДАЛЬНОЕ ОКНО: LIGHTBOX ДЛЯ АРТОВ -->
+  <div class="modal hidden" id="lightboxModal" role="dialog" aria-modal="true" aria-label="Просмотр иллюстрации">
+    <div class="modal-backdrop" data-close="lightboxModal"></div>
+    <div class="modal-box lightbox-box">
+      <button type="button" class="modal-close" data-close="lightboxModal" aria-label="Закрыть">✕</button>
+      <img id="lightboxImg" src="" alt="" />
+      <div class="lightbox-bar">
+        <span id="lightboxTitle"></span>
+        <a id="lightboxDownload" href="#" download class="btn btn-primary btn-sm">⬇ Сохранить</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО: ЧЕКЛИСТ QA -->
+  <div class="modal hidden" id="qaModal" role="dialog" aria-modal="true" aria-label="Чеклист тестирования QA">
+    <div class="modal-backdrop" data-close="qaModal"></div>
+    <div class="modal-box qa-box">
+      <button type="button" class="modal-close" data-close="qaModal" aria-label="Закрыть">✕</button>
+      <h3>Чеклист тестирования v0.9.4 (QA)</h3>
+      <p class="qa-intro">Отмечайте проверенные пункты (состояние сохраняется в вашем браузере):</p>
+      <div id="qaChecklistItems" class="qa-list"></div>
+      <div class="qa-footer">
+        <span id="qaProgressText">Проверено: 0 / 0</span>
+        <div style="display:flex;gap:10px;align-items:center;">
+          <a href="https://github.com/SergDbIHI9/MyGameNovella/issues/new?template=bug_report.md" target="_blank" rel="noopener" class="btn btn-primary btn-sm">🐛 Отправить баг</a>
+          <button type="button" class="btn-mini" id="qaResetBtn">Сбросить отметки</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

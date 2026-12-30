@@ -1,0 +1,18 @@
+# Артефакты сборки .NET / Avalonia
+**/bin/
+**/obj/
+TestResults/
+*.user
+*.suo
+.vs/
+
+# Артефакты сборки C++ / CMake
+EngineCore/build/
+
+# Локальные пакеты и тяжёлые ZIP-архивы (публикуются через GitHub Releases)
+dist/
+website/downloads/*.zip
+
+# Временные файлы
+*.tmp
+*.log

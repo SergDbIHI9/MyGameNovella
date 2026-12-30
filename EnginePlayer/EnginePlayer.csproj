@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>EnginePlayer</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EngineEditor\EngineEditor.csproj" />
+  </ItemGroup>
+
+  <Target Name="CopyNativeEngineToPlayer"
+          AfterTargets="Build"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(OS)' == 'Windows_NT'">
+    <ItemGroup>
+      <_NativeEngineFiles Include="..\EngineEditor\bin\$(Configuration)\$(TargetFramework)\EngineCore.dll" />
+      <_NativeEngineFiles Include="..\EngineEditor\bin\$(Configuration)\$(TargetFramework)\sfml-*-3.dll" />
+      <_NativeEngineFiles Include="..\EngineEditor\bin\$(Configuration)\$(TargetFramework)\arial.ttf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_NativeEngineFiles)"
+          DestinationFolder="$(TargetDir)"
+          SkipUnchangedFiles="true"
+          Condition="Exists('..\EngineEditor\bin\$(Configuration)\$(TargetFramework)\EngineCore.dll')" />
+  </Target>
+</Project>

@@ -8,6 +8,9 @@ using System.Text.Json;
 
 namespace EngineEditor.Models;
 
+/// <summary>
+/// Одна сохранённая запись Блокнота расследования (персонаж, текст улики и признак зачёркивания).
+/// </summary>
 public sealed class NotebookNoteSaveEntry
 {
     public string Character { get; set; } = "";
@@ -15,6 +18,9 @@ public sealed class NotebookNoteSaveEntry
     public bool Crossed { get; set; }
 }
 
+/// <summary>
+/// Одна запись открытого внутриигрового достижения (сохраняется глобально на проект).
+/// </summary>
 public sealed class AchievementSaveEntry
 {
     public string Id { get; set; } = "";
@@ -22,18 +28,33 @@ public sealed class AchievementSaveEntry
     public string Description { get; set; } = "";
 }
 
+/// <summary>
+/// Полный снимок состояния прохождения в одном слоте сохранения.
+/// </summary>
 public sealed class GameSaveData
 {
+    /// <summary>Версия формата файла сохранения (текущая — 1).</summary>
     public int FormatVersion { get; set; } = 1;
+    /// <summary>Стабильный ID сцены, на которой игрок сохранился.</summary>
     public string SceneId { get; set; } = "";
+    /// <summary>Значения всех сюжетных числовых переменных на момент сохранения.</summary>
     public Dictionary<string, float> Variables { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>Список ID уже просмотренных сцен (используется режимом Skip).</summary>
     public List<string> SeenSceneIds { get; set; } = new();
+    /// <summary>Состояние всех карточек Блокнота расследования (включая зачёркнутые факты).</summary>
     public List<NotebookNoteSaveEntry> NotebookNotes { get; set; } = new();
+    /// <summary>Метка времени сохранения в UTC.</summary>
     public DateTimeOffset SavedAtUtc { get; set; }
 }
 
+/// <summary>
+/// Сервис управления 6 слотами сохранений и глобальным профилем достижений.
+/// Все записи выполняются атомарно (через временный <c>.tmp</c>-файл и <see cref="File.Move"/>),
+/// чтобы сбой питания или закрытие окна не повредили сохранённый прогресс.
+/// </summary>
 public static class GameSaveService
 {
+    /// <summary>Количество слотов сохранения в игровом меню (слот 0 также используется для AutoSave и F5).</summary>
     public const int SlotCount = 6;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -42,6 +63,10 @@ public static class GameSaveService
         WriteIndented = true
     };
 
+    /// <summary>
+    /// Вычисляет уникальный путь к файлу базового слота (слот 1) в <c>%LOCALAPPDATA%\MyGameNovella\Saves</c>.
+    /// Добавляет короткий SHA-256 хэш от полного пути <c>.novel</c>, чтобы разные копии проекта не перезаписывали друг друга.
+    /// </summary>
     public static string GetDefaultSavePath(string projectFilePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(projectFilePath);
@@ -50,6 +75,7 @@ public static class GameSaveService
         if (string.IsNullOrWhiteSpace(localAppData))
             throw new InvalidOperationException("The local application data directory is unavailable.");
 
+        // Очищаем имя проекта от символов, недопустимых в именах файлов Windows.
         string projectName = Path.GetFileNameWithoutExtension(fullPath);
         foreach (char invalidCharacter in Path.GetInvalidFileNameChars())
             projectName = projectName.Replace(invalidCharacter, '_');
@@ -61,6 +87,7 @@ public static class GameSaveService
         return Path.Combine(localAppData, "MyGameNovella", "Saves", $"{projectName}-{identity}.json");
     }
 
+    /// <summary>Возвращает путь к файлу указанного слота сохранения (<c>0..5</c>).</summary>
     public static string GetSlotSavePath(string projectFilePath, int slotIndex)
     {
         if (slotIndex is < 0 or >= SlotCount)
@@ -74,6 +101,10 @@ public static class GameSaveService
                 $"{Path.GetFileNameWithoutExtension(defaultPath)}-slot-{slotIndex + 1}.json");
     }
 
+    /// <summary>
+    /// Сохраняет текущее состояние игры (сцену, переменные, просмотренные узлы и Блокнот)
+    /// в указанный файл слота с атомарной заменой.
+    /// </summary>
     public static void Save(
         string saveFilePath,
         string sceneId,
@@ -84,6 +115,7 @@ public static class GameSaveService
         ArgumentException.ThrowIfNullOrWhiteSpace(saveFilePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(sceneId);
 
+        // Защищаем файл сохранения от некорректных имён переменных и NaN/Infinity.
         var copiedVariables = new Dictionary<string, float>(StringComparer.Ordinal);
         foreach (var (name, value) in variables)
         {
@@ -92,6 +124,7 @@ public static class GameSaveService
             copiedVariables.Add(name, value);
         }
 
+        // Фильтруем и клонируем записи Блокнота расследования.
         var copiedNotes = new List<NotebookNoteSaveEntry>();
         if (notebookNotes is not null)
         {
@@ -123,6 +156,7 @@ public static class GameSaveService
             ?? throw new InvalidOperationException("The save file path has no parent directory.");
         Directory.CreateDirectory(directory);
 
+        // Атомарная запись: сначала пишем в .tmp, затем мгновенно подменяем основной файл.
         string temporaryPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -136,6 +170,7 @@ public static class GameSaveService
         }
     }
 
+    /// <summary>Возвращает путь к глобальному файлу достижений (<c>*-achievements.json</c>) для проекта.</summary>
     public static string GetAchievementsPath(string projectFilePath)
     {
         string defaultPath = GetDefaultSavePath(projectFilePath);
@@ -144,6 +179,9 @@ public static class GameSaveService
             $"{Path.GetFileNameWithoutExtension(defaultPath)}-achievements.json");
     }
 
+    /// <summary>
+    /// Сохраняет список открытых достижений (с дедупликацией по ID) в глобальный файл профиля.
+    /// </summary>
     public static void SaveAchievements(string achievementsFilePath, IEnumerable<AchievementSaveEntry> achievements)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(achievementsFilePath);
@@ -171,6 +209,9 @@ public static class GameSaveService
         }
     }
 
+    /// <summary>
+    /// Загружает ранее открытые достижения с диска. При отсутствии или повреждении файла возвращает пустой список.
+    /// </summary>
     public static List<AchievementSaveEntry> LoadAchievements(string achievementsFilePath)
     {
         if (string.IsNullOrWhiteSpace(achievementsFilePath) || !File.Exists(achievementsFilePath))
@@ -189,6 +230,9 @@ public static class GameSaveService
         }
     }
 
+    /// <summary>
+    /// Загружает и валидирует файл сохранения, проверяя существование сохранённой сцены в текущем проекте.
+    /// </summary>
     public static GameSaveData Load(string saveFilePath, IEnumerable<SceneModel> scenes)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(saveFilePath);

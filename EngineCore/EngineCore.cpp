@@ -14,14 +14,39 @@
 #include <optional>
 #include <random>
 #include <stdexcept>
+#include "Puzzle2D.hpp"
 
 #define EXPORT extern "C" __declspec(dllexport)
 
+// Текущий экран нативного окна SFML: диалоги, Главное меню, Настройки или 2D-головоломка.
 enum class ScreenMode
 {
     Playing = 0,
     MainMenu = 1,
-    Settings = 2
+    Settings = 2,
+    Puzzle2D = 3
+};
+
+// Тип атмосферных погодных частиц, отрисовываемых поверх сцены визуальной новеллы.
+enum class WeatherType
+{
+    None = 0,
+    Rain = 1,
+    Fog = 2,
+    Fireflies = 3,
+    Shards = 4
+};
+
+// Одна частица погоды в нормализованных координатах [0..1] (независимо от размера окна).
+struct WeatherParticle
+{
+    float x;
+    float y;
+    float vx;
+    float vy;
+    float size;
+    float phase;
+    float alpha;
 };
 
 struct MenuParticle
@@ -53,8 +78,32 @@ static std::optional<sf::Color> g_menuTitleColor;
 static std::optional<sf::Font> g_font;
 static std::optional<sf::Texture> g_bgTexture;
 static std::optional<sf::Sprite> g_bgSprite;
+// Предыдущий фон для плавного crossfade-перехода (0.35 сек) и кэш пути, чтобы не перечитывать файл каждый кадр.
+static std::optional<sf::Texture> g_prevBgTexture;
+static std::optional<sf::Sprite> g_prevBgSprite;
+static std::string g_currentBgPath = "";
+static float g_bgCrossfadeTimer = 0.0f;
+static constexpr float BG_CROSSFADE_DURATION = 0.35f;
+
 static std::optional<sf::Texture> g_charTexture;
 static std::optional<sf::Sprite> g_charSprite;
+// Второй персонаж на экране одновременно с основным + флаги затемнения неактивного собеседника.
+static std::optional<sf::Texture> g_char2Texture;
+static std::optional<sf::Sprite> g_char2Sprite;
+static std::string g_currentChar2Path = "";
+static float g_targetChar2X = 820.0f;
+static float g_targetChar2Y = 90.0f;
+static bool g_hasCharacter2 = false;
+static bool g_char1Dimmed = false;
+static bool g_char2Dimmed = false;
+
+// Текущая погода и пул частиц погоды.
+static WeatherType g_weatherType = WeatherType::None;
+static std::vector<WeatherParticle> g_weatherParticles;
+
+// Состояние активной 2D-головоломки (Omori-style) и экран возврата из Главного меню.
+static Puzzle2D::PuzzleState g_puzzleState;
+static ScreenMode g_menuReturnMode = ScreenMode::Playing;
 
 static std::string g_dialogText = "";
 static sf::String g_dialogUnicode;
@@ -162,6 +211,7 @@ static float g_fadeTimer = 0.0f;
 static float g_fadeDuration = 0.0f;
 static bool g_isFadingOut = false;
 
+// Добавляет диагностическое сообщение в буфер ошибок, который периодически опрашивает C# сторона.
 static void SetLastError(const std::string &message)
 {
     if (!g_lastError.empty())
@@ -173,10 +223,13 @@ typedef void (*ChoiceCallbackFn)(int);
 typedef void (*ClickCallbackFn)();
 typedef void (*HotkeyCallbackFn)(int);
 typedef void (*UiActionCallbackFn)(int);
+// Колбэк завершения 2D-головоломки: передаёт (найденные секреты, количество ошибок порядка).
+typedef void (*PuzzleCompletedCallbackFn)(int, int);
 static ChoiceCallbackFn g_choiceCallback = nullptr;
 static ClickCallbackFn g_clickCallback = nullptr;
 static HotkeyCallbackFn g_hotkeyCallback = nullptr;
 static UiActionCallbackFn g_uiActionCallback = nullptr;
+static PuzzleCompletedCallbackFn g_puzzleCompletedCallback = nullptr;
 
 struct UiRect
 {
@@ -209,6 +262,7 @@ static constexpr int UI_AUTO_MODE = 2;
 static constexpr int UI_SKIP_MODE = 4;
 static constexpr int UI_HISTORY_OPEN = 8;
 
+// Генерирует детерминированный пул плавающих светящихся частиц для фона Главного меню.
 static void InitMenuParticles()
 {
     g_menuParticles.clear();
@@ -229,6 +283,7 @@ static void InitMenuParticles()
     }
 }
 
+// Создаёт или пересоздаёт окно SFML в оконном (HD) или полноэкранном режиме с MSAA 4x и лимитом 60 FPS.
 static void RecreateWindow(bool fullscreen)
 {
     g_isFullscreen = fullscreen;
@@ -267,6 +322,7 @@ static void RecreateWindow(bool fullscreen)
     g_choicesLayoutDirty = true;
 }
 
+// Вычисляет центрированную область модальной панели слотов сохранения/загрузки.
 static UiRect GetSaveSlotPanel(float width, float height)
 {
     const float panelWidth = std::min(800.0f, width - 56.0f);
@@ -276,6 +332,7 @@ static UiRect GetSaveSlotPanel(float width, float height)
             panelWidth, panelHeight};
 }
 
+// Возвращает прямоугольник отдельной карточки слота сохранения (сетка 2×3).
 static UiRect GetSaveSlotBounds(const UiRect &panel, std::size_t slotIndex)
 {
     const float gap = 14.0f;
@@ -285,6 +342,7 @@ static UiRect GetSaveSlotBounds(const UiRect &panel, std::size_t slotIndex)
     return {std::round(left), std::round(top), std::round(buttonWidth), 86.0f};
 }
 
+// Вычисляет центрированную область панели экрана Настроек.
 static UiRect GetSettingsPanelBounds(float width, float height)
 {
     const float panelWidth = std::min(740.0f, width - 56.0f);
@@ -294,6 +352,7 @@ static UiRect GetSettingsPanelBounds(float width, float height)
             panelWidth, panelHeight};
 }
 
+// Возвращает координаты дорожки i-го ползунка настроек (0=музыка, 1=SFX, 2=скорость, 3=шрифт).
 static UiRect GetSettingsSliderTrack(const UiRect &panel, int index)
 {
     const float left = panel.left + 260.0f;
@@ -303,12 +362,15 @@ static UiRect GetSettingsSliderTrack(const UiRect &panel, int index)
     return {std::round(left), std::round(top), std::round(trackWidth), 8.0f};
 }
 
+// Измеряет ширину Unicode-строки в пикселях для указанного шрифта и кегля.
 static float MeasureText(const sf::Font &font, const sf::String &string, unsigned int size)
 {
     sf::Text text(font, string, size);
     return text.getLocalBounds().size.x;
 }
 
+// Разбивает длинную Unicode-строку по словам (и по символам для сверхдлинных слов)
+// под максимальную ширину maxWidth и число строк maxLines, добавляя «…» при усечении.
 static std::vector<sf::String> WrapText(const sf::String &text, const sf::Font &font,
                                        unsigned int characterSize, float maxWidth,
                                        std::size_t maxLines)
@@ -395,6 +457,7 @@ static std::vector<sf::String> WrapText(const sf::String &text, const sf::Font &
     return lines;
 }
 
+// Вычисляет область нижнего диалогового окна пропорционально размерам игрового экрана.
 static UiRect GetDialogueBounds(float width, float height)
 {
     const float margin = std::min(32.0f, width * 0.03f);
@@ -405,6 +468,7 @@ static UiRect GetDialogueBounds(float width, float height)
             std::round(panelHeight)};
 }
 
+// Вычисляет прямоугольники 8 кнопок верхней панели инструментов (SAVE, LOAD, HISTORY, AUTO, HIDE UI, SKIP, NOTES, MENU).
 static std::vector<UiRect> GetToolbarButtons(float width)
 {
     constexpr float buttonWidth = 84.0f;
@@ -424,6 +488,7 @@ static std::vector<UiRect> GetToolbarButtons(float width)
     return buttons;
 }
 
+// Рисует прямоугольник с плавным вертикальным градиентом через TriangleStrip.
 static void DrawVerticalGradient(sf::RenderWindow &window, const UiRect &bounds,
                                  sf::Color topColor, sf::Color bottomColor)
 {
@@ -435,6 +500,7 @@ static void DrawVerticalGradient(sf::RenderWindow &window, const UiRect &bounds,
     window.draw(quad);
 }
 
+// Рисует прямоугольник с плавным горизонтальным градиентом через TriangleStrip.
 static void DrawHorizontalGradient(sf::RenderWindow &window, const UiRect &bounds,
                                    sf::Color leftColor, sf::Color rightColor)
 {
@@ -446,6 +512,7 @@ static void DrawHorizontalGradient(sf::RenderWindow &window, const UiRect &bound
     window.draw(quad);
 }
 
+// Выводит UTF-8 строку с округлением координат до целых пикселей (исключает «мыльный» текст).
 static void DrawLabel(sf::RenderWindow &window, const std::string &label,
                       float x, float y, unsigned int size, sf::Color color,
                       bool bold = false)
@@ -461,6 +528,7 @@ static void DrawLabel(sf::RenderWindow &window, const std::string &label,
     window.draw(text);
 }
 
+// Рисует текстовую метку с мягкой отбрасываемой тенью для лучшей читаемости поверх фонов.
 static void DrawShadowedLabel(sf::RenderWindow &window, const std::string &label,
                               float x, float y, unsigned int size, sf::Color color,
                               sf::Color shadowColor = sf::Color(0, 0, 0, 170),
@@ -470,6 +538,7 @@ static void DrawShadowedLabel(sf::RenderWindow &window, const std::string &label
     DrawLabel(window, label, x, y, size, color, bold);
 }
 
+// Строит выпуклый многоугольник прямоугольника со скруглёнными углами (4 дуги по cornerPoints вершин).
 static sf::ConvexShape MakeRoundedRect(const UiRect &bounds, float radius, std::size_t cornerPoints = 8)
 {
     const float clampedRadius = std::min(radius, std::min(bounds.width, bounds.height) * 0.5f);
@@ -500,6 +569,7 @@ static sf::ConvexShape MakeRoundedRect(const UiRect &bounds, float radius, std::
     return shape;
 }
 
+// Рисует скруглённую UI-панель с опциональной тенью, заливкой и контурной рамкой.
 static void DrawStyledPanel(sf::RenderWindow &window, const UiRect &bounds, float radius,
                             sf::Color fillColor, sf::Color outlineColor,
                             float outlineThickness = 2.0f, float shadowOffsetY = 6.0f)
@@ -520,6 +590,7 @@ static void DrawStyledPanel(sf::RenderWindow &window, const UiRect &bounds, floa
     window.draw(panel);
 }
 
+// Рисует интерактивную кнопку с состояниями hover/active и центрированной UTF-8 подписью.
 static void DrawButton(sf::RenderWindow &window, const UiRect &bounds,
                        const std::string &label, bool hovered, bool active,
                        sf::Color accentColor = sf::Color(204, 42, 62),
@@ -553,6 +624,7 @@ static void DrawButton(sf::RenderWindow &window, const UiRect &bounds,
     }
 }
 
+// Отрисовывает ползунок настроек (подпись, дорожка, заполнение, ручка с тенью и текущее значение).
 static void DrawSlider(sf::RenderWindow &window, const UiRect &track,
                        const std::string &label, const std::string &valueText,
                        float normalizedValue, sf::Color accentColor,
@@ -595,6 +667,7 @@ static void DrawSlider(sf::RenderWindow &window, const UiRect &track,
               sf::Color(235, 92, 110), true);
 }
 
+// Вычисляет геометрию и перенос строк для кнопок выбора (до 4 штук) над диалоговым окном.
 static std::vector<ChoiceLayout> GetChoiceLayouts(float width, const UiRect &dialogueBounds)
 {
     std::vector<ChoiceLayout> layouts;
@@ -639,6 +712,7 @@ static std::vector<ChoiceLayout> GetChoiceLayouts(float width, const UiRect &dia
     return layouts;
 }
 
+// Возвращает кэшированную раскладку кнопок выбора; пересчитывает её только при смене сцены, размера окна или шрифта.
 static const std::vector<ChoiceLayout> &GetCachedChoiceLayouts(float width, const UiRect &dialogueBounds)
 {
     const bool hasName = !g_characterName.empty();
@@ -665,6 +739,7 @@ struct MainMenuItem
     UiRect bounds;
 };
 
+// Формирует вертикальный список пунктов Главного меню с кодами действий для C# коллбэка.
 static std::vector<MainMenuItem> GetMainMenuItems(float width, float height)
 {
     std::vector<MainMenuItem> items;
@@ -699,6 +774,7 @@ static std::vector<MainMenuItem> GetMainMenuItems(float width, float height)
     return items;
 }
 
+// Разбирает HEX-строку формата #RRGGBB или #RRGGBBAA в цвет sf::Color; возвращает false при ошибке.
 static bool TryParseHexColor(const char *hex, sf::Color &outColor)
 {
     if (!hex) return false;
@@ -723,6 +799,7 @@ static bool TryParseHexColor(const char *hex, sf::Color &outColor)
     }
 }
 
+// Преобразует HEX-строку в sf::Color (возвращает белый цвет при некорректном входе).
 static sf::Color HexToColor(const char *hex)
 {
     sf::Color parsed = sf::Color::White;
@@ -730,6 +807,112 @@ static sf::Color HexToColor(const char *hex)
     return parsed;
 }
 
+// Инициализирует пул частиц атмосферной погоды для выбранного эффекта.
+static void InitWeatherParticles(WeatherType type)
+{
+    g_weatherType = type;
+    g_weatherParticles.clear();
+    if (type == WeatherType::None)
+        return;
+
+    std::mt19937 rng(type == WeatherType::Rain ? 101u : (type == WeatherType::Fog ? 202u : 303u));
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    const std::size_t count = (type == WeatherType::Rain) ? 75u : (type == WeatherType::Fog ? 18u : 34u);
+    g_weatherParticles.reserve(count);
+
+    for (std::size_t i = 0; i < count; ++i) {
+        WeatherParticle p{};
+        p.x = unit(rng);
+        p.y = unit(rng);
+        p.phase = unit(rng) * 6.28318f;
+        if (type == WeatherType::Rain) {
+            p.vx = -0.14f - unit(rng) * 0.05f;
+            p.vy = 1.05f + unit(rng) * 0.55f;
+            p.size = 14.0f + unit(rng) * 14.0f;
+            p.alpha = 0.25f + unit(rng) * 0.35f;
+        } else if (type == WeatherType::Fog) {
+            p.vx = 0.015f + unit(rng) * 0.025f;
+            p.vy = 0.0f;
+            p.size = 140.0f + unit(rng) * 140.0f;
+            p.alpha = 0.05f + unit(rng) * 0.07f;
+        } else if (type == WeatherType::Fireflies) {
+            p.vx = (unit(rng) - 0.5f) * 0.03f;
+            p.vy = -0.015f - unit(rng) * 0.025f;
+            p.size = 2.2f + unit(rng) * 2.8f;
+            p.alpha = 0.35f + unit(rng) * 0.45f;
+        } else { // Shards
+            p.vx = (unit(rng) - 0.5f) * 0.02f;
+            p.vy = -0.022f - unit(rng) * 0.032f;
+            p.size = 5.0f + unit(rng) * 7.0f;
+            p.alpha = 0.28f + unit(rng) * 0.42f;
+        }
+        g_weatherParticles.push_back(p);
+    }
+}
+
+// Отрисовывает активный погодный слой поверх фона и персонажей, но под диалоговым окном.
+static void RenderWeather(sf::RenderWindow &window, float width, float height)
+{
+    if (g_weatherType == WeatherType::None || g_weatherParticles.empty())
+        return;
+
+    if (g_weatherType == WeatherType::Rain) {
+        for (const auto &p : g_weatherParticles) {
+            sf::RectangleShape drop({1.6f, p.size});
+            drop.setPosition({p.x * width, p.y * height});
+            drop.setRotation(sf::degrees(12.0f));
+            drop.setFillColor(sf::Color(175, 205, 238, static_cast<std::uint8_t>(255.0f * p.alpha)));
+            window.draw(drop);
+        }
+    } else if (g_weatherType == WeatherType::Fog) {
+        for (const auto &p : g_weatherParticles) {
+            sf::CircleShape cloud(p.size, 24);
+            cloud.setOrigin({p.size, p.size});
+            cloud.setScale({1.9f, 0.72f});
+            cloud.setPosition({p.x * width, (0.35f + p.y * 0.65f) * height});
+            cloud.setFillColor(sf::Color(190, 206, 224, static_cast<std::uint8_t>(255.0f * p.alpha)));
+            window.draw(cloud);
+        }
+    } else if (g_weatherType == WeatherType::Fireflies) {
+        for (const auto &p : g_weatherParticles) {
+            const float pulse = 0.55f + 0.45f * std::sin(g_uiClockTime * 2.8f + p.phase);
+            const float px = p.x * width + std::sin(g_uiClockTime * 1.1f + p.phase) * 18.0f;
+            const float py = p.y * height;
+            const auto coreA = static_cast<std::uint8_t>(255.0f * p.alpha * pulse);
+
+            sf::CircleShape halo(p.size * 3.0f, 16);
+            halo.setOrigin({p.size * 3.0f, p.size * 3.0f});
+            halo.setPosition({px, py});
+            halo.setFillColor(sf::Color(125, 205, 255, static_cast<std::uint8_t>(coreA * 0.28f)));
+            window.draw(halo);
+
+            sf::CircleShape core(p.size, 14);
+            core.setOrigin({p.size, p.size});
+            core.setPosition({px, py});
+            core.setFillColor(sf::Color(215, 245, 255, coreA));
+            window.draw(core);
+        }
+    } else if (g_weatherType == WeatherType::Shards) {
+        for (const auto &p : g_weatherParticles) {
+            const float pulse = 0.65f + 0.35f * std::sin(g_uiClockTime * 2.2f + p.phase);
+            const float px = p.x * width + std::sin(g_uiClockTime * 0.9f + p.phase) * 14.0f;
+            const float py = p.y * height;
+            sf::ConvexShape shard(4);
+            shard.setPoint(0, {0.0f, -p.size});
+            shard.setPoint(1, {p.size * 0.52f, 0.0f});
+            shard.setPoint(2, {0.0f, p.size});
+            shard.setPoint(3, {-p.size * 0.52f, 0.0f});
+            shard.setPosition({px, py});
+            shard.setRotation(sf::degrees(std::sin(g_uiClockTime * 0.8f + p.phase) * 35.0f));
+            shard.setFillColor(sf::Color(198, 214, 255, static_cast<std::uint8_t>(255.0f * p.alpha * pulse)));
+            shard.setOutlineColor(sf::Color(245, 230, 255, static_cast<std::uint8_t>(210.0f * p.alpha * pulse)));
+            shard.setOutlineThickness(1.0f);
+            window.draw(shard);
+        }
+    }
+}
+
+// Обновляет все таймеры эффектов (тряска, вспышка, анимации, crossfade фонов, погода, тост, затухание музыки).
 static void UpdateVFX(float dt)
 {
     const float safeDt = std::max(0.0f, dt);
@@ -748,18 +931,35 @@ static void UpdateVFX(float dt)
     if (g_sceneFadeAlpha > 0.0f) {
         g_sceneFadeAlpha = std::max(0.0f, g_sceneFadeAlpha - safeDt * 2.8f);
     }
+    if (g_bgCrossfadeTimer > 0.0f) {
+        g_bgCrossfadeTimer = std::max(0.0f, g_bgCrossfadeTimer - safeDt);
+        if (g_bgCrossfadeTimer <= 0.0f) {
+            g_prevBgSprite.reset();
+            g_prevBgTexture.reset();
+        }
+    }
     if (g_toastTimer > 0.0f) {
         g_toastTimer = std::max(0.0f, g_toastTimer - safeDt);
     }
 
-    // Update floating background particles
+    // Движение фоновых частиц Главного меню.
     for (auto &p : g_menuParticles) {
         p.y -= p.speedY * safeDt;
         if (p.y < -0.05f)
             p.y = 1.05f;
     }
 
-    // Smooth music fade-out
+    // Движение частиц активной погоды (зацикливаем по границам экрана [0..1]).
+    for (auto &p : g_weatherParticles) {
+        p.x += p.vx * safeDt;
+        p.y += p.vy * safeDt;
+        if (p.x < -0.15f) p.x += 1.3f;
+        if (p.x > 1.15f) p.x -= 1.3f;
+        if (p.y < -0.1f) p.y += 1.2f;
+        if (p.y > 1.1f) p.y -= 1.2f;
+    }
+
+    // Плавное затухание фоновой музыки.
     if (g_isFadingOut && g_fadeTimer > 0.0f) {
         g_fadeTimer -= safeDt;
         if (g_fadeTimer <= 0.0f) {
@@ -773,13 +973,21 @@ static void UpdateVFX(float dt)
     }
 }
 
+// Отрисовывает основного и (при наличии) второго персонажа с анимацией появления и затемнением неактивного.
 static void RenderCharacter(sf::RenderWindow &window, float targetX, float targetY)
 {
+    // Сначала рисуем второго (фонового) персонажа, чтобы активный говорящий всегда был чуть впереди.
+    if (g_hasCharacter2 && g_char2Sprite) {
+        g_char2Sprite->setPosition({std::round(g_targetChar2X), std::round(g_targetChar2Y)});
+        g_char2Sprite->setColor(g_char2Dimmed ? sf::Color(158, 162, 178, 255) : sf::Color::White);
+        window.draw(*g_char2Sprite);
+    }
+
     if (!g_hasCharacter || !g_charSprite) return;
 
     float progress = (ANIM_DURATION > 0.0f) ? (g_animTimer / ANIM_DURATION) : 1.0f;
     progress = std::clamp(progress, 0.0f, 1.0f);
-    // Smooth ease-out curve for cleaner motion
+    // Квадратичный ease-out делает появление персонажа плавным без резкого рывка в конце.
     const float eased = 1.0f - (1.0f - progress) * (1.0f - progress);
 
     float currentX = targetX;
@@ -802,10 +1010,12 @@ static void RenderCharacter(sf::RenderWindow &window, float targetX, float targe
     }
 
     g_charSprite->setPosition({std::round(currentX), std::round(currentY)});
-    g_charSprite->setColor(sf::Color(255, 255, 255, alpha));
+    const sf::Color tint = g_char1Dimmed ? sf::Color(158, 162, 178, alpha) : sf::Color(255, 255, 255, alpha);
+    g_charSprite->setColor(tint);
     window.draw(*g_charSprite);
 }
 
+// Полный сброс состояния текущей игровой сессии при инициализации или закрытии движка.
 static void ResetRuntimeSessionState()
 {
     g_dialogText.clear();
@@ -817,11 +1027,27 @@ static void ResetRuntimeSessionState()
 
     g_bgSprite.reset();
     g_bgTexture.reset();
+    g_prevBgSprite.reset();
+    g_prevBgTexture.reset();
+    g_currentBgPath.clear();
+    g_bgCrossfadeTimer = 0.0f;
+
     g_charSprite.reset();
     g_charTexture.reset();
     g_targetCharX = 0.0f;
     g_targetCharY = 0.0f;
     g_hasCharacter = false;
+    g_char2Sprite.reset();
+    g_char2Texture.reset();
+    g_currentChar2Path.clear();
+    g_hasCharacter2 = false;
+    g_char1Dimmed = false;
+    g_char2Dimmed = false;
+
+    g_weatherType = WeatherType::None;
+    g_weatherParticles.clear();
+    Puzzle2D::Reset(g_puzzleState);
+    g_menuReturnMode = ScreenMode::Playing;
 
     g_shakeTimer = 0.0f;
     g_shakeDuration = 0.0f;
@@ -867,6 +1093,7 @@ static void ResetRuntimeSessionState()
     g_toastSubtitle.clear();
 }
 
+// Преобразует координату X курсора на дорожке ползунка настроек в значение громкости, скорости печати или шрифта.
 static void ApplySliderValue(int sliderIndex, float mouseX, const UiRect &panel)
 {
     const UiRect track = GetSettingsSliderTrack(panel, sliderIndex);
@@ -898,19 +1125,31 @@ static void ApplySliderValue(int sliderIndex, float mouseX, const UiRect &panel)
     }
 }
 
+// Рисует фон в режиме aspect-fill (cover) с поддержкой плавного crossfade-перехода между локациями.
 static void DrawBackgroundCover(sf::RenderWindow &window, float width, float height)
 {
-    if (g_bgSprite && g_bgTexture) {
-        const sf::Vector2u texSize = g_bgTexture->getSize();
+    auto drawCover = [&](sf::Sprite &spr, const sf::Texture &tex, std::uint8_t alpha) {
+        const sf::Vector2u texSize = tex.getSize();
         if (texSize.x > 0 && texSize.y > 0) {
             const float scale = std::max(width / static_cast<float>(texSize.x),
                                          height / static_cast<float>(texSize.y));
-            g_bgSprite->setScale({scale, scale});
+            spr.setScale({scale, scale});
             const float drawW = static_cast<float>(texSize.x) * scale;
             const float drawH = static_cast<float>(texSize.y) * scale;
-            g_bgSprite->setPosition({(width - drawW) * 0.5f, (height - drawH) * 0.5f});
+            spr.setPosition({(width - drawW) * 0.5f, (height - drawH) * 0.5f});
         }
-        window.draw(*g_bgSprite);
+        spr.setColor(sf::Color(255, 255, 255, alpha));
+        window.draw(spr);
+    };
+
+    if (g_bgCrossfadeTimer > 0.0f && g_prevBgSprite && g_prevBgTexture) {
+        drawCover(*g_prevBgSprite, *g_prevBgTexture, 255);
+        if (g_bgSprite && g_bgTexture) {
+            const float t = 1.0f - std::clamp(g_bgCrossfadeTimer / BG_CROSSFADE_DURATION, 0.0f, 1.0f);
+            drawCover(*g_bgSprite, *g_bgTexture, static_cast<std::uint8_t>(255.0f * t));
+        }
+    } else if (g_bgSprite && g_bgTexture) {
+        drawCover(*g_bgSprite, *g_bgTexture, 255);
     } else {
         DrawVerticalGradient(window, {0.0f, 0.0f, width, height},
                              sf::Color(15, 16, 22),
@@ -918,6 +1157,7 @@ static void DrawBackgroundCover(sf::RenderWindow &window, float width, float hei
     }
 }
 
+// Отрисовывает Главное меню: фон, кинематографические градиенты, частицы, кастомный заголовок, пункты меню и подпись.
 static void RenderMainMenu(sf::RenderWindow &window, float width, float height,
                            float mouseX, float mouseY, sf::Color defaultAccent)
 {
@@ -1029,6 +1269,7 @@ static void RenderMainMenu(sf::RenderWindow &window, float width, float height,
     }
 }
 
+// Отрисовывает экран Настроек: выбор оконного/полноэкранного режима, 4 ползунка, живое превью шрифта и кнопки сброса.
 static void RenderSettingsScreen(sf::RenderWindow &window, float width, float height,
                                  float mouseX, float mouseY, sf::Color accentColor)
 {
@@ -1122,6 +1363,7 @@ static void RenderSettingsScreen(sf::RenderWindow &window, float width, float he
     DrawButton(window, backBtn, "Назад", backBtn.contains(mouseX, mouseY), true, accentColor, 13);
 }
 
+// Экспорт DLL: инициализирует окно SFML, сбрасывает состояние сессии и подбирает плавный системный шрифт (Segoe UI / Arial).
 EXPORT void InitEngine(int width, int height, const char *title, const char *basePath)
 {
     ResetRuntimeSessionState();
@@ -1162,6 +1404,7 @@ EXPORT void InitEngine(int width, int height, const char *title, const char *bas
     }
 }
 
+// Экспорт DLL: останавливает все звуки/музыку, закрывает окно SFML и очищает глобальные ресурсы.
 EXPORT void ShutdownEngine()
 {
     if (g_music) {
@@ -1180,22 +1423,34 @@ EXPORT void ShutdownEngine()
     ResetRuntimeSessionState();
 }
 
+// Обновляет фон (с кэшированием пути и плавным crossfade), текст реплики, имя и спрайт основного персонажа.
 EXPORT void UpdateScene(const char *bgPath, const char *text, const char *charName,
                         const char *charSpritePath, float charX, float charY)
 {
-    if (bgPath && bgPath[0] != '\0') {
-        g_bgTexture.emplace();
-        if (g_bgTexture->loadFromFile(bgPath)) {
-            g_bgTexture->setSmooth(true);
-            (void)g_bgTexture->generateMipmap();
-            g_bgSprite.emplace(*g_bgTexture);
+    const std::string newBgPath = (bgPath && bgPath[0] != '\0') ? std::string(bgPath) : std::string();
+    if (newBgPath != g_currentBgPath) {
+        // Переносим старый фон в буфер crossfade, чтобы переключение локаций было мягким.
+        if (g_bgTexture && g_bgSprite) {
+            g_prevBgTexture = std::move(g_bgTexture);
+            g_prevBgSprite.emplace(*g_prevBgTexture);
+            g_bgCrossfadeTimer = BG_CROSSFADE_DURATION;
+        }
+        g_currentBgPath = newBgPath;
+        if (!newBgPath.empty()) {
+            g_bgTexture.emplace();
+            if (g_bgTexture->loadFromFile(newBgPath)) {
+                g_bgTexture->setSmooth(true);
+                (void)g_bgTexture->generateMipmap();
+                g_bgSprite.emplace(*g_bgTexture);
+            } else {
+                g_bgSprite.reset();
+                g_currentBgPath.clear();
+                SetLastError(std::string("Failed to load background image: ") + newBgPath);
+            }
         } else {
             g_bgSprite.reset();
-            SetLastError(std::string("Failed to load background image: ") + bgPath);
+            g_bgTexture.reset();
         }
-    } else {
-        g_bgSprite.reset();
-        g_bgTexture.reset();
     }
 
     g_dialogText = text ? text : "";
@@ -1229,6 +1484,98 @@ EXPORT void UpdateScene(const char *bgPath, const char *text, const char *charNa
     }
 }
 
+// Задаёт второго персонажа на экране и управляет лёгким затемнением неактивного собеседника.
+EXPORT void SetSecondaryCharacter(const char *spritePath, float x, float y,
+                                  bool primaryDimmed, bool secondaryDimmed)
+{
+    g_char1Dimmed = primaryDimmed;
+    g_char2Dimmed = secondaryDimmed;
+    const std::string newPath = (spritePath && spritePath[0] != '\0') ? std::string(spritePath) : std::string();
+    if (newPath.empty()) {
+        g_hasCharacter2 = false;
+        g_char2Sprite.reset();
+        g_char2Texture.reset();
+        g_currentChar2Path.clear();
+        return;
+    }
+
+    g_targetChar2X = x;
+    g_targetChar2Y = y;
+    if (newPath == g_currentChar2Path && g_char2Sprite) {
+        g_hasCharacter2 = true;
+        return;
+    }
+
+    g_char2Texture.emplace();
+    if (g_char2Texture->loadFromFile(newPath)) {
+        g_char2Texture->setSmooth(true);
+        (void)g_char2Texture->generateMipmap();
+        g_char2Sprite.emplace(*g_char2Texture);
+        g_currentChar2Path = newPath;
+        g_hasCharacter2 = true;
+    } else {
+        g_hasCharacter2 = false;
+        g_char2Sprite.reset();
+        g_currentChar2Path.clear();
+        SetLastError(std::string("Failed to load secondary character sprite: ") + newPath);
+    }
+}
+
+// Включает погодный эффект поверх сцены: None, Rain, Fog, Fireflies или Shards.
+EXPORT void SetWeather(const char *weatherName)
+{
+    std::string w = weatherName ? weatherName : "";
+    for (auto &ch : w) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (w == "rain") InitWeatherParticles(WeatherType::Rain);
+    else if (w == "fog") InitWeatherParticles(WeatherType::Fog);
+    else if (w == "fireflies") InitWeatherParticles(WeatherType::Fireflies);
+    else if (w == "shards") InitWeatherParticles(WeatherType::Shards);
+    else InitWeatherParticles(WeatherType::None);
+}
+
+// Показывает универсальное всплывающее уведомление в правом верхнем углу экрана.
+EXPORT void ShowToast(const char *title, const char *subtitle, bool isGold)
+{
+    if (!title || title[0] == '\0')
+        return;
+    g_toastTitle = title;
+    g_toastSubtitle = subtitle ? subtitle : "";
+    g_toastTimer = 3.8f;
+    g_toastIsAchievement = isGold;
+}
+
+// Регистрирует обработчик завершения 2D-головоломки на стороне C#.
+EXPORT void RegisterPuzzleCompletedCallback(PuzzleCompletedCallbackFn callback)
+{
+    g_puzzleCompletedCallback = callback;
+}
+
+// Запускает 2D пиксельную комнату исследования/головоломки (Omori-style).
+EXPORT void StartPuzzle2D(const char *presetOrConfig, const char *title, const char *accentHex)
+{
+    const std::string spec = (presetOrConfig && presetOrConfig[0] != '\0') ? presetOrConfig : "yuna_room";
+    const std::string roomTitle = (title && title[0] != '\0') ? title : "";
+    const sf::Color accent = (accentHex && accentHex[0] != '\0')
+        ? Puzzle2D::ParseHex(accentHex, sf::Color(46, 158, 122))
+        : sf::Color(46, 158, 122);
+    Puzzle2D::Start(g_puzzleState, spec, roomTitle, accent);
+    g_notebookOpen = false;
+    g_saveMenuMode = 0;
+    g_hasActiveGame = true;
+    g_menuReturnMode = ScreenMode::Puzzle2D;
+    g_screenMode = ScreenMode::Puzzle2D;
+}
+
+// Принудительно завершает 2D-режим и возвращает окно в обычный режим новеллы.
+EXPORT void StopPuzzle2D()
+{
+    Puzzle2D::Reset(g_puzzleState);
+    if (g_screenMode == ScreenMode::Puzzle2D)
+        g_screenMode = ScreenMode::Playing;
+    g_menuReturnMode = ScreenMode::Playing;
+}
+
+// Экспорт DLL: передаёт флаги «сцена уже прочитана» (для Skip) и «это узел выбора» (пауза авточтения).
 EXPORT void SetPlaybackState(bool sceneSeen, bool isChoice)
 {
     g_currentSceneSeen = sceneSeen;
@@ -1237,6 +1584,7 @@ EXPORT void SetPlaybackState(bool sceneSeen, bool isChoice)
     g_skipAdvanceRequested = false;
 }
 
+// Экспорт DLL: применяет битовую маску флагов интерфейса (HideUI=1, Auto=2, Skip=4, History=8).
 EXPORT void SetGameUiState(int state)
 {
     g_uiState = state;
@@ -1244,6 +1592,7 @@ EXPORT void SetGameUiState(int state)
         g_skipAdvanceRequested = false;
 }
 
+// Экспорт DLL: открывает/закрывает модальное окно слотов (0 — закрыто, 1 — сохранение, 2 — загрузка).
 EXPORT void SetSaveMenuState(int mode)
 {
     g_saveMenuMode = std::clamp(mode, 0, 2);
@@ -1251,6 +1600,7 @@ EXPORT void SetSaveMenuState(int mode)
         g_uiState &= ~UI_HISTORY_OPEN;
 }
 
+// Экспорт DLL: обновляет текст и признак занятости одного слота сохранения (0..5).
 EXPORT void SetSaveSlotInfo(int slotIndex, const char *description, bool exists)
 {
     if (slotIndex < 0 || slotIndex >= static_cast<int>(g_saveSlotDescriptions.size()))
@@ -1260,6 +1610,7 @@ EXPORT void SetSaveSlotInfo(int slotIndex, const char *description, bool exists)
     g_saveSlotExists[static_cast<std::size_t>(slotIndex)] = exists;
 }
 
+// Экспорт DLL: показывает Главное меню или плавно возвращает игрока к игровому экрану.
 EXPORT void SetMainMenuVisible(bool visible)
 {
     g_draggingSlider = -1;
@@ -1274,6 +1625,7 @@ EXPORT void SetMainMenuVisible(bool visible)
     }
 }
 
+// Экспорт DLL: открывает экран Настроек (запоминая, откуда пришли) или закрывает его.
 EXPORT void SetSettingsVisible(bool visible)
 {
     g_draggingSlider = -1;
@@ -1286,11 +1638,13 @@ EXPORT void SetSettingsVisible(bool visible)
     }
 }
 
+// Экспорт DLL: задаёт заголовок новеллы для Главного меню.
 EXPORT void SetGameTitle(const char *title)
 {
     g_menuTitle = (title && title[0] != '\0') ? title : "";
 }
 
+// Экспорт DLL: полностью настраивает тексты (заголовок, подзаголовок, подпись) и HEX-палитру Главного меню.
 EXPORT void SetMainMenuStyle(const char *title, const char *subtitle, const char *footer,
                              const char *panelHex, const char *accentHex, const char *titleHex)
 {
@@ -1315,6 +1669,7 @@ EXPORT void SetMainMenuStyle(const char *title, const char *subtitle, const char
         g_menuTitleColor.reset();
 }
 
+// Экспорт DLL: устанавливает громкость звуковых эффектов (0..100%) для всех активных каналов SFX.
 EXPORT void SetSfxVolume(float volume)
 {
     g_sfxVolume = std::clamp(volume, 0.0f, 100.0f);
@@ -1322,17 +1677,20 @@ EXPORT void SetSfxVolume(float volume)
         instance->sound.setVolume(g_sfxVolume);
 }
 
+// Экспорт DLL: переключает оконный и полноэкранный режим с пересозданием окна SFML.
 EXPORT void SetDisplayMode(bool fullscreen)
 {
     if (g_window && g_isFullscreen != fullscreen)
         RecreateWindow(fullscreen);
 }
 
+// Экспорты DLL: регистрация C# делегатов для событий UI, выбора ответа, клика по диалогу и горячих клавиш.
 EXPORT void RegisterUiActionCallback(UiActionCallbackFn callback) { g_uiActionCallback = callback; }
 EXPORT void RegisterChoiceCallback(ChoiceCallbackFn callback) { g_choiceCallback = callback; }
 EXPORT void RegisterClickCallback(ClickCallbackFn callback) { g_clickCallback = callback; }
 EXPORT void RegisterHotkeyCallback(HotkeyCallbackFn callback) { g_hotkeyCallback = callback; }
 
+// Экспорт DLL: добавляет реплику в журнал истории диалогов (хранит последние 250 записей).
 EXPORT void AddDialogueHistory(const char *speaker, const char *text)
 {
     const std::string entry = std::string(speaker ? speaker : "") + '\n' +
@@ -1343,6 +1701,7 @@ EXPORT void AddDialogueHistory(const char *speaker, const char *text)
         g_dialogueHistory.erase(g_dialogueHistory.begin());
 }
 
+// Экспорт DLL: добавляет факт в карточку персонажа в Блокноте расследования и показывает уведомление.
 EXPORT void AddNotebookNote(const char *characterName, const char *factText)
 {
     if (!characterName || characterName[0] == '\0' || !factText || factText[0] == '\0')
@@ -1372,6 +1731,7 @@ EXPORT void AddNotebookNote(const char *characterName, const char *factText)
     g_toastIsAchievement = false;
 }
 
+// Экспорт DLL: помечает указанный факт (по точному совпадению или подстроке) красным зачёркиванием.
 EXPORT void CrossNotebookNote(const char *characterName, const char *factText)
 {
     if (!characterName || characterName[0] == '\0' || !factText || factText[0] == '\0')
@@ -1394,6 +1754,7 @@ EXPORT void CrossNotebookNote(const char *characterName, const char *factText)
     }
 }
 
+// Экспорт DLL: очищает все карточки Блокнота расследования (при старте новой игры или загрузке).
 EXPORT void ClearNotebook()
 {
     g_notebookCards.clear();
@@ -1401,6 +1762,7 @@ EXPORT void ClearNotebook()
     g_selectedCardIndex = 0;
 }
 
+// Экспорт DLL: тихо восстанавливает запись Блокнота из слота сохранения (без всплывающего тоста).
 EXPORT void RestoreNotebookNote(const char *characterName, const char *factText, bool crossed)
 {
     if (!characterName || characterName[0] == '\0' || !factText || factText[0] == '\0')
@@ -1428,6 +1790,7 @@ EXPORT void RestoreNotebookNote(const char *characterName, const char *factText,
     card->facts.push_back({fact, crossed});
 }
 
+// Экспорт DLL: открывает внутриигровое достижение (с дедупликацией по ID) и выводит золотой баннер.
 EXPORT void UnlockAchievement(const char *id, const char *title, const char *description)
 {
     if (!id || id[0] == '\0' || !title || title[0] == '\0')
@@ -1446,6 +1809,7 @@ EXPORT void UnlockAchievement(const char *id, const char *title, const char *des
     g_toastIsAchievement = true;
 }
 
+// Экспорт DLL: тихо загружает ранее открытое достижение с диска при запуске игры.
 EXPORT void LoadAchievementSilent(const char *id, const char *title, const char *description)
 {
     if (!id || id[0] == '\0' || !title || title[0] == '\0')
@@ -1458,6 +1822,7 @@ EXPORT void LoadAchievementSilent(const char *id, const char *title, const char 
     g_achievements.push_back({achId, std::string(title), std::string(description ? description : "")});
 }
 
+// Экспорт DLL: обновляет до 4 текстов кнопок выбора и помечает кэш раскладки как устаревший.
 EXPORT void UpdateChoices(const char *c1, const char *c2, const char *c3, const char *c4)
 {
     g_choices.clear();
@@ -1468,6 +1833,7 @@ EXPORT void UpdateChoices(const char *c1, const char *c2, const char *c3, const 
     g_choicesLayoutDirty = true;
 }
 
+// Экспорт DLL: запускает затухающую тряску камеры (не влияет на стабильность UI).
 EXPORT void ShakeScreen(float duration, float intensity)
 {
     g_shakeDuration = duration;
@@ -1475,6 +1841,7 @@ EXPORT void ShakeScreen(float duration, float intensity)
     g_shakeIntensity = intensity;
 }
 
+// Экспорт DLL: запускает полноэкранную цветовую вспышку формата #RRGGBB.
 EXPORT void FlashScreen(const char *hexColor, float duration)
 {
     g_flashColor = HexToColor(hexColor);
@@ -1482,12 +1849,14 @@ EXPORT void FlashScreen(const char *hexColor, float duration)
     g_flashTimer = duration;
 }
 
+// Экспорт DLL: задаёт тип анимации появления основного спрайта и сбрасывает таймер анимации.
 EXPORT void SetCharacterAnimation(const char *animType)
 {
     g_currentAnimType = animType ? animType : "None";
     g_animTimer = 0.0f;
 }
 
+// Экспорт DLL: задаёт индивидуальные цвета окна и акцента сцены (для цветового кодирования миров).
 EXPORT void SetWindowColors(const char *bgHex, const char *accentHex)
 {
     sf::Color parsedBg;
@@ -1503,12 +1872,14 @@ EXPORT void SetWindowColors(const char *bgHex, const char *accentHex)
         g_customWindowAccentColor.reset();
 }
 
+// Экспорт DLL: планирует сохранение PNG-скриншота в конце отрисовки текущего кадра.
 EXPORT void CaptureScreenshot(const char *filePath)
 {
     if (filePath && filePath[0] != '\0')
         g_pendingScreenshotPath = filePath;
 }
 
+// Экспорт DLL: изменяет размер шрифта диалогов (12..32 px) и сбрасывает кэш переноса строк.
 EXPORT void SetFontSize(int size)
 {
     if (size > 0) {
@@ -1518,6 +1889,7 @@ EXPORT void SetFontSize(int size)
     }
 }
 
+// Экспорт DLL: задаёт скорость печатной машинки (символов в секунду; 0 — мгновенный вывод).
 EXPORT void SetTextRevealSpeed(float charactersPerSecond)
 {
     if (!std::isfinite(charactersPerSecond) || charactersPerSecond < 0.0f) {
@@ -1529,6 +1901,7 @@ EXPORT void SetTextRevealSpeed(float charactersPerSecond)
         g_revealedCharacters = static_cast<float>(g_dialogUnicode.getSize());
 }
 
+// Экспорт DLL: открывает и зацикливает потоковую фоновую музыку (WAV / OGG / FLAC).
 EXPORT void PlayMusic(const char *trackName)
 {
     if (!trackName || trackName[0] == '\0') return;
@@ -1551,6 +1924,7 @@ EXPORT void PlayMusic(const char *trackName)
     }
 }
 
+// Экспорт DLL: воспроизводит разовый SFX-эффект в пуле до 16 одновременных каналов (с кольцевой перезаписью старых).
 EXPORT void PlaySound(const char *soundPath)
 {
     if (!soundPath || soundPath[0] == '\0')
@@ -1584,12 +1958,14 @@ EXPORT void PlaySound(const char *soundPath)
     }
 }
 
+// Экспорт DLL: мгновенно останавливает все активные звуковые эффекты.
 EXPORT void StopSounds()
 {
     for (const auto &instance : g_soundInstances)
         instance->sound.stop();
 }
 
+// Экспорт DLL: копирует накопленные ошибки ресурсов в UTF-8 буфер вызывающей стороны и очищает буфер.
 EXPORT int GetLastErrorMessage(char *buffer, int capacity)
 {
     if (g_lastError.empty() || !buffer || capacity <= 0)
@@ -1603,6 +1979,7 @@ EXPORT int GetLastErrorMessage(char *buffer, int capacity)
     return messageLength;
 }
 
+// Экспорт DLL: останавливает воспроизведение фоновой музыки и отменяет активный FadeOut.
 EXPORT void StopMusic()
 {
     if (g_music)
@@ -1610,6 +1987,7 @@ EXPORT void StopMusic()
     g_isFadingOut = false;
 }
 
+// Экспорт DLL: изменяет громкость фоновой музыки (0..100%).
 EXPORT void SetMusicVolume(float volume)
 {
     g_musicVolume = std::clamp(volume, 0.0f, 100.0f);
@@ -1617,6 +1995,7 @@ EXPORT void SetMusicVolume(float volume)
         g_music->setVolume(g_musicVolume);
 }
 
+// Экспорт DLL: запускает плавное затухание фоновой музыки за указанное число секунд.
 EXPORT void StartMusicFadeOut(float durationSeconds)
 {
     if (!g_music)
@@ -1630,6 +2009,9 @@ EXPORT void StartMusicFadeOut(float durationSeconds)
     g_isFadingOut = true;
 }
 
+// Главная функция кадра (вызывается в цикле 60 FPS из C# потока):
+// 1) обновляет печатную машинку, 2) обрабатывает клавиатуру и мышь по приоритету экранов/модалов,
+// 3) тикает VFX и 2D-головоломку, 4) рисует активный режим (MainMenu / Settings / Puzzle2D / Playing) и оверлеи.
 EXPORT bool TickEngine(float deltaTime)
 {
     if (!g_window || !g_window->isOpen()) return false;
@@ -1692,7 +2074,7 @@ EXPORT bool TickEngine(float deltaTime)
                         if (g_uiActionCallback) g_uiActionCallback(8);
                         else g_saveMenuMode = 0;
                     } else if (g_hasActiveGame) {
-                        g_screenMode = ScreenMode::Playing;
+                        g_screenMode = g_menuReturnMode;
                         if (g_uiActionCallback) g_uiActionCallback(11);
                     }
                 }
@@ -1706,6 +2088,30 @@ EXPORT bool TickEngine(float deltaTime)
             }
             if (keyEvent->code == sf::Keyboard::Key::Escape && g_notebookOpen) {
                 g_notebookOpen = false;
+                continue;
+            }
+
+            // Обработка клавиш в режиме 2D-головоломки (E / Enter / Space — осмотр, ESC — меню).
+            if (g_screenMode == ScreenMode::Puzzle2D) {
+                if (keyEvent->code == sf::Keyboard::Key::Escape) {
+                    g_hasActiveGame = true;
+                    g_menuReturnMode = ScreenMode::Puzzle2D;
+                    g_screenMode = ScreenMode::MainMenu;
+                    if (g_uiActionCallback) g_uiActionCallback(9);
+                } else if (keyEvent->code == sf::Keyboard::Key::E ||
+                           keyEvent->code == sf::Keyboard::Key::Enter ||
+                           keyEvent->code == sf::Keyboard::Key::Space) {
+                    if (Puzzle2D::HandleInteract(g_puzzleState)) {
+                        const int optFound = g_puzzleState.optionalCollected;
+                        const int mistakes = g_puzzleState.mistakes;
+                        Puzzle2D::Reset(g_puzzleState);
+                        g_screenMode = ScreenMode::Playing;
+                        g_menuReturnMode = ScreenMode::Playing;
+                        g_sceneFadeAlpha = 0.85f;
+                        if (g_puzzleCompletedCallback)
+                            g_puzzleCompletedCallback(optFound, mistakes);
+                    }
+                }
                 continue;
             }
 
@@ -1867,13 +2273,15 @@ EXPORT bool TickEngine(float deltaTime)
                         g_window->close();
                         return false;
                     } else if (item.actionCode == 11) {
-                        g_screenMode = ScreenMode::Playing;
+                        g_screenMode = g_menuReturnMode;
                         g_sceneFadeAlpha = 0.75f;
                         if (g_uiActionCallback) g_uiActionCallback(11);
                     } else if (item.actionCode == 10) {
                         g_notebookCards.clear();
                         g_notebookOpen = false;
                         g_selectedCardIndex = 0;
+                        Puzzle2D::Reset(g_puzzleState);
+                        g_menuReturnMode = ScreenMode::Playing;
                         g_hasActiveGame = true;
                         g_screenMode = ScreenMode::Playing;
                         g_sceneFadeAlpha = 0.9f;
@@ -1903,6 +2311,21 @@ EXPORT bool TickEngine(float deltaTime)
                         g_selectedCardIndex = idx;
                         break;
                     }
+                }
+                continue;
+            }
+
+            // В режиме 2D-головоломки клик мыши удобно закрывает окно осмотра или взаимодействует с объектом.
+            if (g_screenMode == ScreenMode::Puzzle2D) {
+                if (Puzzle2D::HandleInteract(g_puzzleState)) {
+                    const int optFound = g_puzzleState.optionalCollected;
+                    const int mistakes = g_puzzleState.mistakes;
+                    Puzzle2D::Reset(g_puzzleState);
+                    g_screenMode = ScreenMode::Playing;
+                    g_menuReturnMode = ScreenMode::Playing;
+                    g_sceneFadeAlpha = 0.85f;
+                    if (g_puzzleCompletedCallback)
+                        g_puzzleCompletedCallback(optFound, mistakes);
                 }
                 continue;
             }
@@ -1961,6 +2384,9 @@ EXPORT bool TickEngine(float deltaTime)
     }
 
     UpdateVFX(deltaTime);
+    if (g_screenMode == ScreenMode::Puzzle2D) {
+        Puzzle2D::Update(g_puzzleState, safeDt, g_window->hasFocus() && !g_notebookOpen);
+    }
 
     if (playingMode && ((skipMode && !g_currentSceneIsChoice) || autoMode) &&
         g_revealedCharacters >= static_cast<float>(g_dialogUnicode.getSize()) &&
@@ -1993,6 +2419,9 @@ EXPORT bool TickEngine(float deltaTime)
         RenderMainMenu(*g_window, width, height, mouseX, mouseY, themeAccent);
     } else if (g_screenMode == ScreenMode::Settings) {
         RenderSettingsScreen(*g_window, width, height, mouseX, mouseY, g_menuAccentColor.value_or(themeAccent));
+    } else if (g_screenMode == ScreenMode::Puzzle2D) {
+        // Отрисовка 2D пиксельной комнаты исследования/головоломки.
+        Puzzle2D::Render(*g_window, g_font ? &(*g_font) : nullptr, g_puzzleState, width, height);
     } else {
         // Playing scene with shake view
         sf::View activeView = g_uiView;
@@ -2007,6 +2436,7 @@ EXPORT bool TickEngine(float deltaTime)
 
         DrawBackgroundCover(*g_window, width, height);
         RenderCharacter(*g_window, g_targetCharX, g_targetCharY);
+        RenderWeather(*g_window, width, height);
 
         // Keep interface geometry stable while scene shakes
         g_window->setView(g_uiView);
@@ -2241,8 +2671,10 @@ EXPORT bool TickEngine(float deltaTime)
                 }
             }
         }
-        // Investigation Notebook overlay (character cards with red strikethrough facts)
-        if (g_notebookOpen) {
+    }
+
+    // Блокнот расследования работает поверх обоих игровых режимов (Playing и Puzzle2D).
+    if ((g_screenMode == ScreenMode::Playing || g_screenMode == ScreenMode::Puzzle2D) && g_notebookOpen) {
             sf::RectangleShape backdrop({width, height});
             backdrop.setFillColor(sf::Color(8, 9, 13, 212));
             g_window->draw(backdrop);
@@ -2310,7 +2742,6 @@ EXPORT bool TickEngine(float deltaTime)
                     }
                 }
             }
-        }
     }
 
     // Main Menu modals: Achievements & Support Authors

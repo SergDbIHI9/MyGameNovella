@@ -23,16 +23,30 @@ using System.Runtime.InteropServices;
 
 namespace EngineEditor.Views
 {
+    /// <summary>
+    /// Главное окно визуального редактора новелл и хост-контроллер игрового runtime.
+    /// Управляет графом сцен, инспектором, историей Undo/Redo, браузером ассетов,
+    /// живой отладкой переменных и синхронизацией с нативным C++ потоком <c>EngineCore.dll</c>.
+    /// </summary>
     public partial class MainWindow : Window
     {
+        // Статические ссылки на делегаты коллбэков не дают сборщику мусора .NET (GC)
+        // освободить их, пока нативные указатели на функции хранятся внутри EngineCore.dll.
         private static Engine.ChoiceClickedCallback? _choiceCallbackDelegate;
         private static Engine.WindowClickedCallback? _clickCallbackDelegate;
         private static Engine.HotkeyCallback? _hotkeyCallbackDelegate;
         private static Engine.UiActionCallback? _uiActionCallbackDelegate;
+        // Делегат завершения 2D пиксельной головоломки (удерживается в статическом поле от сборки мусора GC).
+        private static Engine.PuzzleCompletedCallback? _puzzleCompletedCallbackDelegate;
 
+        /// <summary>Потокобезопасный словарь числовых переменных текущего прохождения.</summary>
         public ConcurrentDictionary<string, float> GameVariables = new();
+        /// <summary>Коллекция строк «Имя = Значение» для живой панели отладки Variables (Live).</summary>
+        public ObservableCollection<string> LiveVariables { get; } = new();
+        // Множество ID уже просмотренных диалогов (используется режимом Skip).
         private readonly HashSet<string> _seenDialogueSceneIds = new(StringComparer.Ordinal);
         private volatile bool _isEngineRunning = false;
+        // Очередь команд из UI-потока Avalonia, которые выполняются строго внутри потока SFML.
         private readonly ConcurrentQueue<Action> _runtimeActions = new();
         private readonly byte[] _nativeErrorBuffer = new byte[4096];
         private bool _nativeErrorApiSupported = true;
@@ -88,10 +102,15 @@ namespace EngineEditor.Views
         private readonly List<NotebookNoteSaveEntry> _notebookNotes = new();
         private readonly List<AchievementSaveEntry> _unlockedAchievements = new();
 
+        /// <summary>Создаёт окно в обычном режиме визуального редактора.</summary>
         public MainWindow() : this(null)
         {
         }
 
+        /// <summary>
+        /// Инициализирует окно редактора или автономного плеера (если передан <paramref name="playProjectPath"/>).
+        /// Настраивает трансформации холста графа, регистрирует коллбэки C++ ядра и загружает стартовые сцены.
+        /// </summary>
         public MainWindow(string? playProjectPath)
         {
             _applyingWorkspaceSettings = true;
@@ -146,6 +165,9 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>
+        /// Восстанавливает сохранённую раскладку окна и панелей с учётом DPI-масштабирования монитора.
+        /// </summary>
         private void LoadWorkspaceSettings()
         {
             var settings = EditorWorkspaceSettings.Load(onError: message =>
@@ -185,6 +207,7 @@ namespace EngineEditor.Views
             _applyingWorkspaceSettings = false;
         }
 
+        /// <summary>Сохраняет текущие размеры окна, ширину боковых панелей и выбранные вкладки на диск.</summary>
         private void SaveWorkspaceSettings()
         {
             if (_applyingWorkspaceSettings || WorkspaceGrid is null || InspectorTabs is null
@@ -214,14 +237,19 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Сохраняет раскладку после перетаскивания разделителя панелей.</summary>
         private void OnWorkspaceSplitterDragCompleted(object? sender, VectorEventArgs e) => SaveWorkspaceSettings();
 
+        /// <summary>Сохраняет активную вкладку инспектора или нижней панели при переключении.</summary>
         private void OnWorkspaceTabChanged(object? sender, SelectionChangedEventArgs e)
         {
             if (!_applyingWorkspaceSettings)
                 SaveWorkspaceSettings();
         }
 
+        /// <summary>
+        /// В режиме <c>--play</c> скрывает окно редактора и сразу запускает нативное игровое окно SFML.
+        /// </summary>
         private void OnPlayerWindowOpened(object? sender, EventArgs e)
         {
             if (!_nativeEngineAvailable)
@@ -238,6 +266,10 @@ namespace EngineEditor.Views
             });
         }
 
+        /// <summary>
+        /// Регистрирует все C# обработчики событий (клики, выборы, горячие клавиши, UI, 2D-головоломки)
+        /// внутри нативной библиотеки <c>EngineCore.dll</c>. При отсутствии DLL переводит редактор в автономный режим.
+        /// </summary>
         public void InitEngineCallback()
         {
             try
@@ -287,8 +319,105 @@ namespace EngineEditor.Views
                     SetProjectStatus("EngineCore.dll устарела: меню игры недоступно. Пересоберите нативное ядро.", isError: true);
                 }
             }
+
+            if (_puzzleCompletedCallbackDelegate == null)
+            {
+                _puzzleCompletedCallbackDelegate = OnPuzzleCompleted;
+                try
+                {
+                    Engine.RegisterPuzzleCompletedCallback(_puzzleCompletedCallbackDelegate);
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    SetProjectStatus("EngineCore.dll устарела: режим 2D-головоломок недоступен. Пересоберите нативное ядро.", isError: true);
+                }
+            }
         }
 
+        /// <summary>
+        /// Вызывается из C++ потока после завершения 2D-комнаты исследования.
+        /// Сохраняет число найденных секретов в целевую переменную и переводит историю к следующему узлу.
+        /// </summary>
+        private void OnPuzzleCompleted(int optionalFound, int mistakes)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (GetActiveRuntimeScene() is not SceneModel { NodeType: "Exploration" } currentScene)
+                    return;
+
+                if (!string.IsNullOrWhiteSpace(currentScene.PuzzleSecretVar) && optionalFound > 0)
+                {
+                    GameVariables[currentScene.PuzzleSecretVar.Trim()] = optionalFound;
+                }
+                RefreshLiveVariables();
+
+                try
+                {
+                    var nextScene = FindReferencedScene(currentScene.TargetSceneId, currentScene.TargetSceneName);
+                    if (nextScene is not null)
+                    {
+                        NavigateToScene(nextScene);
+                    }
+                    else
+                    {
+                        SetProjectStatus($"2D-головоломка «{currentScene.Name}» завершена (секретов: {optionalFound}, ошибок: {mistakes}), но следующий переход не задан.", isError: false);
+                    }
+                }
+                catch (InvalidOperationException ex)
+                {
+                    SetProjectStatus($"Ошибка перехода после 2D-головоломки: {ex.Message}", isError: true);
+                }
+            });
+        }
+
+        /// <summary>Обновляет отображаемый список переменных на вкладке Variables (Live).</summary>
+        private void RefreshLiveVariables()
+        {
+            if (LiveVariables is null)
+                return;
+            LiveVariables.Clear();
+            foreach (var pair in GameVariables.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                LiveVariables.Add($"{pair.Key} = {pair.Value.ToString(CultureInfo.InvariantCulture)}");
+            if (LiveVariables.Count == 0)
+                LiveVariables.Add("(Переменных пока нет — появятся при SetVar или вводе выше)");
+        }
+
+        /// <summary>Обработчик кнопки «Обновить» на панели Variables (Live).</summary>
+        private void OnRefreshLiveVariablesClick(object? sender, RoutedEventArgs e) => RefreshLiveVariables();
+
+        /// <summary>Позволяет разработчику или тестеру изменить переменную прямо во время игры.</summary>
+        private void OnSetLiveVariableClick(object? sender, RoutedEventArgs e)
+        {
+            string name = (LiveVarNameBox?.Text ?? "").Trim();
+            string rawVal = (LiveVarValueBox?.Text ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                SetProjectStatus("Введите имя переменной.", isError: true);
+                return;
+            }
+            if (!float.TryParse(rawVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) || !float.IsFinite(parsed))
+            {
+                SetProjectStatus("Значение переменной должно быть конечным числом.", isError: true);
+                return;
+            }
+            GameVariables[name] = parsed;
+            RefreshLiveVariables();
+            SetProjectStatus($"Live-переменная установлена: {name} = {parsed.ToString(CultureInfo.InvariantCulture)}", isError: false);
+        }
+
+        /// <summary>Вставляет выбранный в конструкторе шаблон системной команды в текущий узел Action.</summary>
+        private void OnInsertCommandTemplateClick(object? sender, RoutedEventArgs e)
+        {
+            if (ScenesListBox.SelectedItem is not SceneModel { NodeType: "Action" } scene)
+                return;
+            if (CommandTemplateBox?.SelectedItem is ComboBoxItem { Content: string template })
+            {
+                scene.SystemCommand = template;
+                SetProjectStatus($"Вставлен шаблон команды: {template}", isError: false);
+            }
+        }
+
+        /// <summary>Обрабатывает быстрые клавиши сохранения (100..105 = F5) и загрузки (200..205 = F9) из C++ окна.</summary>
         private void OnGameHotkey(int hotkey)
         {
             Dispatcher.UIThread.Post(() =>
@@ -300,6 +429,10 @@ namespace EngineEditor.Views
             });
         }
 
+        /// <summary>
+        /// Диспетчер всех действий встроенного UI игрового окна (панель инструментов, Главное меню,
+        /// слоты сохранения/загрузки и ссылки поддержки авторов).
+        /// </summary>
         private void OnGameUiAction(int action)
         {
             Dispatcher.UIThread.Post(() =>
@@ -367,12 +500,14 @@ namespace EngineEditor.Views
             });
         }
 
+        /// <summary>Инвертирует указанный битовый флаг состояния UI (HideUI=1, Auto=2, Skip=4, History=8).</summary>
         private void ToggleGameUiState(int flag)
         {
             _gameUiState ^= flag;
             UpdateNativeGameUiState();
         }
 
+        /// <summary>Синхронизирует итоговую битовую маску флагов UI (с учётом удержания Space для Skip) с C++ ядром.</summary>
         private void UpdateNativeGameUiState()
         {
             int state = _gameUiState;
@@ -385,16 +520,19 @@ namespace EngineEditor.Views
                 QueueRuntimeAction(() => Engine.SetGameUiState(state));
         }
 
+        /// <summary>Открывает в игровом окне меню выбора слота для сохранения прогресса.</summary>
         private void ShowSaveSlots()
         {
             ShowSaveSlotDialog(isSaving: true);
         }
 
+        /// <summary>Открывает в игровом окне меню выбора слота для загрузки прогресса.</summary>
         private void ShowLoadSlots()
         {
             ShowSaveSlotDialog(isSaving: false);
         }
 
+        /// <summary>Считывает метаданные всех 6 слотов с диска и передаёт их в нативное окно сохранений.</summary>
         private void ShowSaveSlotDialog(bool isSaving)
         {
             if (_currentProjectPath is null)
@@ -445,9 +583,11 @@ namespace EngineEditor.Views
             });
         }
 
+        /// <summary>Возвращает текущую сцену: активную runtime-сцену во время игры или выделенную в редакторе.</summary>
         private SceneModel? GetActiveRuntimeScene() =>
             _isEngineRunning ? (_activeRuntimeScene ?? ScenesListBox.SelectedItem as SceneModel) : ScenesListBox.SelectedItem as SceneModel;
 
+        /// <summary>Открывает внешний URL (Boosty / DonationAlerts) в системном браузере.</summary>
         private static void OpenExternalUrl(string url)
         {
             try
@@ -460,11 +600,16 @@ namespace EngineEditor.Views
             }
         }
 
-        private void SaveGameProgress(int slotIndex)
+        /// <summary>
+        /// Сохраняет текущую сцену, переменные, историю просмотров и Блокнот в указанный слот (<c>0..5</c>).
+        /// При <paramref name="isAutoSave"/> показывает ненавязчивый тост «АВТОСОХРАНЕНИЕ».
+        /// </summary>
+        private void SaveGameProgress(int slotIndex, bool isAutoSave = false)
         {
             if (_currentProjectPath is null || GetActiveRuntimeScene() is not SceneModel scene)
             {
-                ShowRuntimeDiagnostic("Невозможно сохранить игру: сначала откройте проект и выберите сцену.");
+                if (!isAutoSave)
+                    ShowRuntimeDiagnostic("Невозможно сохранить игру: сначала откройте проект и выберите сцену.");
                 return;
             }
 
@@ -472,15 +617,27 @@ namespace EngineEditor.Views
             {
                 string savePath = GameSaveService.GetSlotSavePath(_currentProjectPath, slotIndex);
                 GameSaveService.Save(savePath, scene.Id, GameVariables, _seenDialogueSceneIds, _notebookNotes);
-                QueueRuntimeAction(() => Engine.SetSaveMenuState(0));
-                SetProjectStatus($"Игра сохранена в слот {slotIndex + 1}: {savePath}", isError: false);
+                if (isAutoSave)
+                {
+                    QueueRuntimeAction(() => TryShowToast("АВТОСОХРАНЕНИЕ", $"Прогресс сохранён (Слот {slotIndex + 1})", false));
+                }
+                else
+                {
+                    QueueRuntimeAction(() => Engine.SetSaveMenuState(0));
+                    SetProjectStatus($"Игра сохранена в слот {slotIndex + 1}: {savePath}", isError: false);
+                }
             }
             catch (Exception ex)
             {
-                ShowRuntimeDiagnostic($"Не удалось сохранить игру: {ex.Message}");
+                if (!isAutoSave)
+                    ShowRuntimeDiagnostic($"Не удалось сохранить игру: {ex.Message}");
             }
         }
 
+        /// <summary>
+        /// Загружает прогресс из слота <paramref name="slotIndex"/>: восстанавливает переменные,
+        /// список прочитанных сцен, записи Блокнота (с красным зачёркиванием) и переходит на сохранённый узел.
+        /// </summary>
         private bool LoadGameProgress(int slotIndex)
         {
             if (_currentProjectPath is null)
@@ -539,6 +696,9 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>
+        /// Масштабирует холст графа колёсиком мыши относительно точки курсора (диапазон 20%..300%).
+        /// </summary>
         private void OnCanvasPointerWheelChanged(object? sender, PointerWheelEventArgs e)
         {
             if (sender is Border border)
@@ -553,16 +713,19 @@ namespace EngineEditor.Views
                 _canvasScale.ScaleX = _zoom;
                 _canvasScale.ScaleY = _zoom;
 
+                // Смещаем панораму так, чтобы точка под курсором оставалась на месте при зуме.
                 _canvasPan.X = pointerPos.X - (pointerPos.X - _canvasPan.X) * actualZoomDelta;
                 _canvasPan.Y = pointerPos.Y - (pointerPos.Y - _canvasPan.Y) * actualZoomDelta;
             }
         }
 
+        /// <summary>Обновляет фильтр иерархии сцен при вводе поискового запроса.</summary>
         private void OnSceneSearchChanged(object? sender, TextChangedEventArgs e)
         {
             RefreshFilteredScenes();
         }
 
+        /// <summary>Перестраивает отфильтрованный список сцен в левой панели, сохраняя текущее выделение.</summary>
         private void RefreshFilteredScenes()
         {
             string query = SceneSearchBox?.Text?.Trim() ?? "";
@@ -579,6 +742,7 @@ namespace EngineEditor.Views
                 ScenesListBox.SelectedIndex = 0;
         }
 
+        /// <summary>Запускает валидатор проекта и выводит диагностику, относящуюся к выбранной сцене.</summary>
         private void UpdateSelectedSceneDiagnostics()
         {
             if (ScenesListBox?.SelectedItem is not SceneModel selected)
@@ -593,8 +757,10 @@ namespace EngineEditor.Views
                     $"{(diagnostic.Severity == StoryDiagnosticSeverity.Error ? "ОШИБКА" : "ПРЕДУПРЕЖДЕНИЕ")}: {diagnostic.Message}");
         }
 
+        /// <summary>Сериализует текущее состояние всех узлов графа в JSON-снимок для стека Undo/Redo.</summary>
         private string CaptureSceneSnapshot() => JsonSerializer.Serialize(Scenes);
 
+        /// <summary>Записывает снимок в историю отмены, если граф реально изменился после действия.</summary>
         private void RecordUndoSnapshot(string snapshot)
         {
             if (!_restoringEditorState && !string.Equals(snapshot, CaptureSceneSnapshot(), StringComparison.Ordinal))
@@ -604,6 +770,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Синхронизирует доступность кнопок Undo и Redo на верхней панели инструментов.</summary>
         private void UpdateUndoButtons()
         {
             if (UndoButton is not null)
@@ -612,12 +779,14 @@ namespace EngineEditor.Views
                 RedoButton.IsEnabled = _undoHistory.CanRedo;
         }
 
+        /// <summary>Фиксирует снимок графа в момент входа фокуса в текстовое поле Инспектора.</summary>
         private void OnInspectorGotFocus(object? sender, RoutedEventArgs e)
         {
             if (e.Source is TextBox && _inspectorEditSnapshot is null)
                 _inspectorEditSnapshot = CaptureSceneSnapshot();
         }
 
+        /// <summary>Сохраняет шаг в Undo и обновляет граф/диагностику после завершения редактирования поля.</summary>
         private void OnInspectorLostFocus(object? sender, RoutedEventArgs e)
         {
             if (e.Source is not TextBox || _inspectorEditSnapshot is null)
@@ -629,9 +798,12 @@ namespace EngineEditor.Views
             UpdateSelectedSceneDiagnostics();
         }
 
+        /// <summary>Обработчик кнопки Undo.</summary>
         private void OnUndoClick(object? sender, RoutedEventArgs e) => Undo();
+        /// <summary>Обработчик кнопки Redo.</summary>
         private void OnRedoClick(object? sender, RoutedEventArgs e) => Redo();
 
+        /// <summary>Отменяет последнее изменение графа сцен.</summary>
         private void Undo()
         {
             string current = CaptureSceneSnapshot();
@@ -642,6 +814,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Повторяет ранее отменённое изменение графа сцен.</summary>
         private void Redo()
         {
             string current = CaptureSceneSnapshot();
@@ -652,6 +825,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Восстанавливает коллекцию сцен из JSON-снимка Undo/Redo, сохраняя выделенный узел.</summary>
         private void RestoreSceneSnapshot(string snapshot)
         {
             try
@@ -682,6 +856,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Обрабатывает глобальные горячие клавиши редактора (<c>Ctrl+Z</c> / <c>Ctrl+Y</c> вне текстовых полей).</summary>
         protected override void OnKeyDown(KeyEventArgs e)
         {
             if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.Z)
@@ -703,6 +878,7 @@ namespace EngineEditor.Views
             base.OnKeyDown(e);
         }
 
+        /// <summary>Запускает панорамирование холста графа при нажатии средней кнопки мыши.</summary>
         protected override void OnPointerPressed(PointerPressedEventArgs e)
         {
             base.OnPointerPressed(e);
@@ -716,6 +892,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Начинает перетаскивание нового узла выбранного типа из палитры на холст.</summary>
         private void OnPaletteItemPointerPressed(object? sender, PointerPressedEventArgs e)
         {
             if (sender is Border border && border.Tag is string nodeType
@@ -728,6 +905,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Начинает перетаскивание существующей карточки узла по холсту графа.</summary>
         private void OnNodePointerPressed(object? sender, PointerPressedEventArgs e)
         {
             if (sender is Border border && border.DataContext is SceneModel scene
@@ -746,6 +924,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Начинает протягивание новой соединительной линии перехода от выходного порта узла.</summary>
         private void OnConnectorPointerPressed(object? sender, PointerPressedEventArgs e)
         {
             if (sender is Control ctrl && ctrl.DataContext is SceneModel scene
@@ -759,6 +938,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Обрабатывает движение мыши: панорамирование, спавн из палитры, перетаскивание узла и предпросмотр связи.</summary>
         protected override void OnPointerMoved(PointerEventArgs e)
         {
             base.OnPointerMoved(e);
@@ -830,6 +1010,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Завершает перетаскивание, панорамирование или создание связи между двумя узлами при отпускании ЛКМ.</summary>
         protected override void OnPointerReleased(PointerReleasedEventArgs e)
         {
             base.OnPointerReleased(e);
@@ -898,12 +1079,14 @@ namespace EngineEditor.Views
             e.Pointer.Capture(null);
         }
 
+        /// <summary>Сбрасывает незавершённые операции мыши, если окно потеряло захват указателя.</summary>
         protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
         {
             base.OnPointerCaptureLost(e);
             ResetPointerInteractionState();
         }
 
+        /// <summary>Очищает флаги панорамирования, перетаскивания узлов и временную линию соединения.</summary>
         private void ResetPointerInteractionState()
         {
             _isPanningCanvas = false;
@@ -920,6 +1103,7 @@ namespace EngineEditor.Views
             Cursor = new Cursor(StandardCursorType.Arrow);
         }
 
+        /// <summary>Ищет карточку узла на холсте под координатами <paramref name="pos"/> (для привязки стрелок).</summary>
         private SceneModel? FindNodeAt(Point pos, SceneModel? exclude = null)
         {
             foreach (var scene in Scenes)
@@ -939,6 +1123,7 @@ namespace EngineEditor.Views
             return null;
         }
 
+        /// <summary>Добавляет новый вариант ответа в выбранный узел <c>Choice</c>.</summary>
         private void OnAddChoiceClick(object? sender, RoutedEventArgs e)
         {
             if (ScenesListBox.SelectedItem is SceneModel scene)
@@ -949,6 +1134,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Удаляет выбранный вариант ответа из узла и перерисовывает линии графа.</summary>
         private void OnRemoveChoiceClick(object? sender, RoutedEventArgs e)
         {
             if (sender is Button btn && btn.Tag is ChoiceModel choice && ScenesListBox.SelectedItem is SceneModel scene)
@@ -960,17 +1146,20 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Перерисовывает граф и обновляет живой предпросмотр в игровом окне при изменении поля в Инспекторе.</summary>
         private void OnAnyFieldChanged(object? sender, RoutedEventArgs e)
         {
             UpdateConnectionLine();
             TriggerEngineUpdate(musicChanged: false);
         }
 
+        /// <summary>Находит целевую сцену по ID или имени, выбрасывая исключение при битой ссылке.</summary>
         private SceneModel? FindReferencedScene(string? id, string? name)
         {
             return StoryRuntimeLogic.ResolveTarget(Scenes, id, name);
         }
 
+        /// <summary>Безопасный поиск целевой сцены (возвращает <c>null</c> вместо исключения при битой ссылке).</summary>
         private SceneModel? TryFindReferencedScene(string? id, string? name)
         {
             try
@@ -983,12 +1172,14 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Обновляет отображаемые имена переходов во всех узлах после переименования сцены.</summary>
         private void OnSceneNameChanged(object? sender, RoutedEventArgs e)
         {
             RefreshReferenceNames();
             UpdateConnectionLine();
         }
 
+        /// <summary>Синхронизирует текстовые имена всех ссылок с актуальными названиями узлов по их стабильным ID.</summary>
         private void RefreshReferenceNames()
         {
             var byId = Scenes.ToDictionary(scene => scene.Id, StringComparer.Ordinal);
@@ -1008,6 +1199,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Обновляет ID основного перехода при ручном вводе имени целевой сцены.</summary>
         private void OnTargetSceneNameChanged(object? sender, RoutedEventArgs e)
         {
             if (sender is TextBox { DataContext: SceneModel scene })
@@ -1015,6 +1207,7 @@ namespace EngineEditor.Views
             UpdateConnectionLine();
         }
 
+        /// <summary>Обновляет ID ветви <c>True</c> узла <c>Condition</c> при вводе имени цели.</summary>
         private void OnTargetSceneIfTrueChanged(object? sender, RoutedEventArgs e)
         {
             if (sender is TextBox { DataContext: SceneModel scene })
@@ -1022,6 +1215,7 @@ namespace EngineEditor.Views
             UpdateConnectionLine();
         }
 
+        /// <summary>Обновляет ID ветви <c>False</c> узла <c>Condition</c> при вводе имени цели.</summary>
         private void OnTargetSceneIfFalseChanged(object? sender, RoutedEventArgs e)
         {
             if (sender is TextBox { DataContext: SceneModel scene })
@@ -1029,6 +1223,7 @@ namespace EngineEditor.Views
             UpdateConnectionLine();
         }
 
+        /// <summary>Обновляет ID перехода для отредактированного варианта выбора.</summary>
         private void OnChoiceTargetSceneNameChanged(object? sender, RoutedEventArgs e)
         {
             if (sender is TextBox { DataContext: ChoiceModel choice })
@@ -1036,6 +1231,7 @@ namespace EngineEditor.Views
             UpdateConnectionLine();
         }
 
+        /// <summary>Разрешает введённое пользователем имя сцены в её уникальный ID или сообщает об ошибке в статусе.</summary>
         private void ResolveEditedReference(string sourceName, string targetName, Action<string> setId)
         {
             if (string.IsNullOrWhiteSpace(targetName))
@@ -1061,6 +1257,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Записывает сообщение в консоль редактора (до 300 записей) и обновляет строку статуса внизу окна.</summary>
         private void SetProjectStatus(string message, bool isError)
         {
             string prefix = isError ? "ERROR" : "INFO";
@@ -1080,6 +1277,7 @@ namespace EngineEditor.Views
                 CurrentProjectDisplay.Text = _currentProjectPath ?? "Проект не открыт";
         }
 
+        /// <summary>Перечитывает список файлов в папке <c>Assets</c> текущего проекта.</summary>
         private void OnRefreshAssetsClick(object? sender, RoutedEventArgs e)
         {
             if (_currentProjectPath is null)
@@ -1091,6 +1289,7 @@ namespace EngineEditor.Views
             RefreshProjectAssets();
         }
 
+        /// <summary>Открывает каталог <c>Assets</c> проекта в системном Проводнике.</summary>
         private void OnOpenAssetsFolderClick(object? sender, RoutedEventArgs e)
         {
             try
@@ -1115,13 +1314,16 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Очищает журнал сообщений на вкладке Console.</summary>
         private void OnClearConsoleClick(object? sender, RoutedEventArgs e)
         {
             ConsoleMessages.Clear();
         }
 
+        /// <summary>Обновляет отображаемый список ассетов при изменении строки поиска или фильтра категорий.</summary>
         private void OnAssetFilterChanged(object? sender, RoutedEventArgs e) => ApplyAssetFilter();
 
+        /// <summary>Применяет текущий текстовый запрос и фильтр типа (Image/Audio/Other) к списку <see cref="ProjectAssets"/>.</summary>
         private void ApplyAssetFilter()
         {
             string query = AssetSearchBox?.Text?.Trim() ?? "";
@@ -1139,6 +1341,7 @@ namespace EngineEditor.Views
                 ProjectAssets.Add(asset.RelativePath);
         }
 
+        /// <summary>Показывает метаданные, миниатюру изображения или панель прослушивания WAV для выбранного ассета.</summary>
         private void OnAssetSelected(object? sender, SelectionChangedEventArgs e)
         {
             StopAssetAudio();
@@ -1200,6 +1403,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Асинхронно проигрывает выбранный WAV-файл через Windows Multimedia API (<c>winmm.dll</c>).</summary>
         private void OnPlayAssetAudioClick(object? sender, RoutedEventArgs e)
         {
             if (_selectedAudioPath is null)
@@ -1219,8 +1423,10 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Останавливает предпрослушивание WAV-файла по нажатию кнопки Stop.</summary>
         private void OnStopAssetAudioClick(object? sender, RoutedEventArgs e) => StopAssetAudio();
 
+        /// <summary>Прекращает текущее воспроизведение звука в <c>winmm.dll</c>.</summary>
         private void StopAssetAudio()
         {
             if (!OperatingSystem.IsWindows())
@@ -1235,6 +1441,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Освобождает неуправляемую память предыдущего превью-изображения.</summary>
         private void DisposeAssetPreviewBitmap()
         {
             AssetPreviewImage.Source = null;
@@ -1242,6 +1449,7 @@ namespace EngineEditor.Views
             _assetPreviewBitmap = null;
         }
 
+        /// <summary>Сбрасывает правую панель предпросмотра ресурсов в пустое состояние.</summary>
         private void ClearAssetPreview()
         {
             StopAssetAudio();
@@ -1255,6 +1463,7 @@ namespace EngineEditor.Views
                 AudioPreviewControls.IsVisible = false;
         }
 
+        /// <summary>Сканирует папку <c>Assets</c> текущего проекта и обновляет браузер ресурсов.</summary>
         private void RefreshProjectAssets()
         {
             ClearAssetPreview();
@@ -1276,6 +1485,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Задаёт дефолтное имя, текст, цвет шапки и параметры пресета для нового узла выбранного типа.</summary>
         private void ConfigureNewNode(SceneModel newScene, string nodeType)
         {
             newScene.NodeType = nodeType;
@@ -1298,6 +1508,14 @@ namespace EngineEditor.Views
                     newScene.CharacterName = "Система";
                     newScene.HeaderColor = "#CF6C9C";
                     break;
+                case "Exploration":
+                    newScene.Name = $"2D Головоломка {Scenes.Count + 1}";
+                    newScene.Text = "Исследование комнаты (WASD + E)";
+                    newScene.CharacterName = "";
+                    newScene.HeaderColor = "#2E9E7A";
+                    newScene.PuzzlePreset = "yuna_room";
+                    newScene.PuzzleTitle = "Комната расследования";
+                    break;
                 case "Dialogue":
                 default:
                     newScene.Name = $"Сцена {Scenes.Count + 1}";
@@ -1307,6 +1525,10 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>
+        /// Перестраивает геометрию всех кубических кривых Безье между узлами графа
+        /// (обычные переходы, варианты Choice и ветви True/False узлов Condition).
+        /// </summary>
         private void UpdateConnectionLine()
         {
             if (ConnectionLine == null) return;
@@ -1371,6 +1593,9 @@ namespace EngineEditor.Views
             ConnectionLine.Data = geometry;
         }
 
+        /// <summary>
+        /// Вызывается из C++ потока при клике по диалоговому окну: переходит к следующему узлу текущего диалога.
+        /// </summary>
         private void OnEngineWindowClicked()
         {
             Dispatcher.UIThread.Post(() =>
@@ -1406,6 +1631,9 @@ namespace EngineEditor.Views
             });
         }
 
+        /// <summary>
+        /// Вызывается из C++ потока при клике по кнопке выбора (<c>0..3</c>) и переводит историю по выбранной ветке.
+        /// </summary>
         private void OnChoiceClicked(int choiceIndex)
         {
             Dispatcher.UIThread.Post(() =>
@@ -1432,6 +1660,11 @@ namespace EngineEditor.Views
             });
         }
 
+        /// <summary>
+        /// Центральный диспетчер переходов runtime-графа.
+        /// Обрабатывает защиту от циклов (<paramref name="visited"/>), запуск 2D-головоломок (<c>Exploration</c>),
+        /// отправку сцен в C++ ядро, выполнение команд/Lua в <c>Action</c> и ветвление в <c>Condition</c>.
+        /// </summary>
         private void NavigateToScene(SceneModel scene, HashSet<string>? visited = null)
         {
             visited ??= new HashSet<string>();
@@ -1454,6 +1687,26 @@ namespace EngineEditor.Views
             }
             bool sceneWasAlreadySeen = scene.NodeType == "Dialogue"
                 && !_seenDialogueSceneIds.Add(scene.Id);
+
+            if (scene.NodeType == "Exploration")
+            {
+                // Переключаем C++ ядро в 2D пиксельный режим исследования/головоломки.
+                string spec = string.Equals((scene.PuzzlePreset ?? "").Trim(), "custom", StringComparison.OrdinalIgnoreCase)
+                    ? (scene.PuzzleConfig ?? "")
+                    : (string.IsNullOrWhiteSpace(scene.PuzzlePreset) ? "yuna_room" : scene.PuzzlePreset.Trim());
+                string roomTitle = string.IsNullOrWhiteSpace(scene.PuzzleTitle) ? scene.Name : scene.PuzzleTitle;
+                string accent = string.IsNullOrWhiteSpace(scene.WindowAccentColor) ? scene.HeaderColor : scene.WindowAccentColor;
+                string resolvedMusic = ResolveAssetPath(scene.Music);
+                QueueRuntimeAction(() =>
+                {
+                    if (!string.IsNullOrEmpty(resolvedMusic))
+                        Engine.PlayMusic(resolvedMusic);
+                    TryStartPuzzle2D(spec, roomTitle, accent);
+                });
+                RefreshLiveVariables();
+                return;
+            }
+
             SendSceneToEngine(
                 scene,
                 playMusic: true,
@@ -1507,6 +1760,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Выполняет переход к следующему узлу после завершения системной команды и Lua-скрипта узла Action.</summary>
         private void ContinueAfterAction(SceneModel scene, HashSet<string> visited)
         {
             if (!_isEngineRunning)
@@ -1526,6 +1780,10 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>
+        /// Разбирает и исполняет системную команду узла <c>Action</c> формата <c>Команда: аргументы</c>
+        /// (аудио, переменные, VFX, погода, AutoSave, тосты, Блокнот и Достижения).
+        /// </summary>
         private void ExecuteSystemCommand(string? systemCommand)
         {
             if (!_isEngineRunning || string.IsNullOrWhiteSpace(systemCommand)) return;
@@ -1590,6 +1848,24 @@ namespace EngineEditor.Views
                         string color = string.IsNullOrWhiteSpace(arg) ? "#FFFFFF" : arg;
                         QueueRuntimeAction(() => Engine.FlashScreen(color, 0.5f));
                         Console.WriteLine($"[VFX] Вспышка цветом {color}");
+                        break;
+
+                    case "weather":
+                        QueueRuntimeAction(() => TrySetWeather(arg));
+                        break;
+
+                    case "autosave":
+                        // Автосохранение использует 6-й слот (индекс 5), чтобы не перезаписывать быстрый слот F5 (слот 1).
+                        SaveGameProgress(GameSaveService.SlotCount - 1, isAutoSave: true);
+                        break;
+
+                    case "toast":
+                        {
+                            string[] toastParts = arg.Split('|', 2);
+                            string tTitle = toastParts[0].Trim();
+                            string tSub = toastParts.Length >= 2 ? toastParts[1].Trim() : "";
+                            QueueRuntimeAction(() => TryShowToast(tTitle, tSub, false));
+                        }
                         break;
 
                     case "noteadd":
@@ -1664,11 +1940,13 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Выполняет команду <c>SetVar</c> и сразу обновляет панель живых переменных.</summary>
         private void ProcessSetVar(string expression)
         {
             try
             {
                 StoryRuntimeLogic.ApplyVariableCommand(expression, GameVariables);
+                RefreshLiveVariables();
                 SetProjectStatus($"Выполнено SetVar: {expression}", isError: false);
             }
             catch (Exception ex) when (ex is FormatException or OverflowException)
@@ -1677,6 +1955,10 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>
+        /// Асинхронно запускает Lua-скрипт узла <c>Action</c> в фоновом потоке,
+        /// пробрасывая все команды рендера/аудио в очередь SFML и вызывая <paramref name="onSuccess"/> в UI-потоке.
+        /// </summary>
         private async Task RunLuaScriptAsync(string source, Action onSuccess)
         {
             string projectPath = GetProjectAssetDirectory();
@@ -1690,13 +1972,18 @@ namespace EngineEditor.Views
                 duration => QueueRuntimeAction(() => Engine.StartMusicFadeOut(duration)),
                 size => QueueRuntimeAction(() => Engine.SetFontSize(size)),
                 duration => QueueRuntimeAction(() => Engine.ShakeScreen(duration, 15f)),
-                color => QueueRuntimeAction(() => Engine.FlashScreen(color, 0.5f)));
+                color => QueueRuntimeAction(() => Engine.FlashScreen(color, 0.5f)),
+                (ch, fact) => Dispatcher.UIThread.Post(() => ExecuteSystemCommand($"NoteAdd: {ch} | {fact}")),
+                (ch, fact) => Dispatcher.UIThread.Post(() => ExecuteSystemCommand($"NoteCross: {ch} | {fact}")),
+                (id, title, desc) => Dispatcher.UIThread.Post(() => ExecuteSystemCommand($"Achievement: {id} | {title} | {desc}")),
+                weather => QueueRuntimeAction(() => TrySetWeather(weather)));
 
             try
             {
                 await Task.Run(() => runner.Execute(source));
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
+                    RefreshLiveVariables();
                     if (_isEngineRunning)
                         onSuccess();
                 });
@@ -1709,6 +1996,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Ставит аудиокоманду из Lua в очередь потока SFML с перехватом ошибок путей/файлов.</summary>
         private void QueueLuaAudioCommand(Action play)
         {
             QueueRuntimeAction(() =>
@@ -1725,6 +2013,7 @@ namespace EngineEditor.Views
             });
         }
 
+        /// <summary>Открывает диалог выбора файла, копирует ресурс в папку <c>Assets</c> проекта и подставляет относительный путь.</summary>
         private async void OnBrowseAssetClick(object? sender, RoutedEventArgs e)
         {
             if (sender is not Button { Tag: string assetType } || ScenesListBox.SelectedItem is not SceneModel scene)
@@ -1741,7 +2030,7 @@ namespace EngineEditor.Views
             {
                 IReadOnlyList<FilePickerFileType> filters = assetType switch
                 {
-                    "Background" or "CharacterSprite" => new[]
+                    "Background" or "CharacterSprite" or "SecondaryCharacterSprite" => new[]
                     {
                         new FilePickerFileType("Изображения") { Patterns = new[] { "*.png", "*.jpg", "*.jpeg", "*.bmp" } }
                     },
@@ -1772,6 +2061,9 @@ namespace EngineEditor.Views
                     case "CharacterSprite":
                         scene.CharacterSprite = relativePath;
                         break;
+                    case "SecondaryCharacterSprite":
+                        scene.SecondaryCharacterSprite = relativePath;
+                        break;
                     case "Music":
                         scene.Music = relativePath;
                         break;
@@ -1788,6 +2080,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Валидирует граф и сохраняет проект в файл формата <c>.novel</c>.</summary>
         private async void OnSaveProjectClick(object? sender, RoutedEventArgs e)
         {
             try
@@ -1833,6 +2126,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Открывает файл проекта <c>.novel</c>, обновляет настройки Главного меню, граф и браузер ассетов.</summary>
         private async void OnLoadProjectClick(object? sender, RoutedEventArgs e)
         {
             try
@@ -1873,6 +2167,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Удаляет выбранную сцену (если в проекте больше 1 узла) и очищает ведущие на неё ссылки.</summary>
         private void OnDeleteSceneClick(object? sender, RoutedEventArgs e)
         {
             if (ScenesListBox.SelectedItem is SceneModel selected && Scenes.Count > 1)
@@ -1889,6 +2184,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Обнуляет все переходы (обычные, Condition и Choice), указывавшие на удалённый узел.</summary>
         private void RemoveReferencesToScene(SceneModel removed)
         {
             foreach (var scene in Scenes)
@@ -1916,6 +2212,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Обновляет диагностику и синхронизирует выделенную сцену с работающим окном предпросмотра.</summary>
         private void OnSceneSelectionChanged(object? sender, SelectionChangedEventArgs e)
         {
             UpdateSelectedSceneDiagnostics();
@@ -1927,6 +2224,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Передаёт новый размер шрифта диалога из ползунка Инспектора в C++ ядро.</summary>
         private void OnFontSizeChanged(object? sender, Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
         {
             int size = (int)e.NewValue;
@@ -1934,6 +2232,7 @@ namespace EngineEditor.Views
             QueueRuntimeAction(() => Engine.SetFontSize(size));
         }
 
+        /// <summary>Передаёт новую громкость музыки из ползунка Инспектора в C++ ядро.</summary>
         public void OnVolumeChanged(object? sender, Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
         {
             float volume = (float)e.NewValue;
@@ -1941,6 +2240,7 @@ namespace EngineEditor.Views
             QueueRuntimeAction(() => Engine.SetMusicVolume(volume));
         }
 
+        /// <summary>Передаёт новую скорость печатной машинки (знаков/с; 0 — мгновенно) в C++ ядро.</summary>
         private void OnTextRevealSpeedChanged(object? sender, Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
         {
             float speed = (float)e.NewValue;
@@ -1949,6 +2249,7 @@ namespace EngineEditor.Views
             QueueRuntimeAction(() => TrySetTextRevealSpeed(speed));
         }
 
+        /// <summary>Безопасно вызывает <see cref="Engine.SetTextRevealSpeed"/> с защитой от устаревшей DLL.</summary>
         private void TrySetTextRevealSpeed(float speed)
         {
             if (!_nativeRevealApiSupported)
@@ -1966,11 +2267,13 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Запускает плавное затухание фоновой музыки за 2 секунды.</summary>
         public void OnFadeOutClick(object? sender, RoutedEventArgs e)
         {
             QueueRuntimeAction(() => Engine.StartMusicFadeOut(2.0f));
         }
 
+        /// <summary>Отправляет актуальные данные выбранной сцены в работающее окно SFML.</summary>
         private void TriggerEngineUpdate(bool musicChanged = false)
         {
             if (!_isEngineRunning || ScenesListBox.SelectedItem is not SceneModel selected) return;
@@ -1984,6 +2287,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Неизменяемый снимок всех полей сцены для безопасной передачи из UI-потока в поток SFML.</summary>
         private sealed record RuntimeSceneUpdate(
             string Background,
             string Text,
@@ -1992,6 +2296,10 @@ namespace EngineEditor.Views
             float CharacterX,
             float CharacterY,
             string CharacterAnimation,
+            string SecondaryCharacterSprite,
+            float SecondaryCharacterX,
+            float SecondaryCharacterY,
+            string Weather,
             string? Choice1,
             string? Choice2,
             string? Choice3,
@@ -2002,6 +2310,7 @@ namespace EngineEditor.Views
             string WindowColor,
             string WindowAccentColor);
 
+        /// <summary>Собирает потокобезопасный снимок сцены с подстановкой переменных и абсолютными путями к файлам.</summary>
         private RuntimeSceneUpdate CreateRuntimeSceneUpdate(SceneModel scene)
         {
             if (scene.Choices.Count > 4)
@@ -2020,6 +2329,10 @@ namespace EngineEditor.Views
                 scene.CharacterX,
                 scene.CharacterY,
                 scene.CharacterAnimation ?? "None",
+                ResolveAssetPath(scene.SecondaryCharacterSprite),
+                scene.SecondaryCharacterX,
+                scene.SecondaryCharacterY,
+                scene.Weather ?? "",
                 c1,
                 c2,
                 c3,
@@ -2031,11 +2344,13 @@ namespace EngineEditor.Views
                 scene.WindowAccentColor ?? "");
         }
 
+        /// <summary>Преобразует относительный путь ресурса в абсолютный относительно папки текущего проекта.</summary>
         private string ResolveAssetPath(string? assetPath)
         {
             return ResolveAssetPathFrom(GetProjectAssetDirectory(), assetPath);
         }
 
+        /// <summary>Возвращает базовую папку текущего проекта <c>.novel</c> (или папку приложения, если проект не сохранён).</summary>
         private string GetProjectAssetDirectory()
         {
             if (_currentProjectPath is null)
@@ -2044,6 +2359,7 @@ namespace EngineEditor.Views
             return Path.GetDirectoryName(_currentProjectPath) ?? AppDomain.CurrentDomain.BaseDirectory;
         }
 
+        /// <summary>Разрешает путь к ресурсу относительно указанной директории проекта.</summary>
         private static string ResolveAssetPathFrom(string projectPath, string? assetPath)
         {
             if (string.IsNullOrWhiteSpace(assetPath))
@@ -2055,6 +2371,9 @@ namespace EngineEditor.Views
             return Path.GetFullPath(Path.Combine(projectPath, assetPath));
         }
 
+        /// <summary>
+        /// Проверяет и разрешает путь к аудиофайлу из Lua-скрипта, запрещая абсолютные пути и выход за пределы папки проекта (<c>..</c>).
+        /// </summary>
         private static string ResolveLuaAssetPath(string projectPath, string assetPath)
         {
             if (string.IsNullOrWhiteSpace(assetPath))
@@ -2076,6 +2395,7 @@ namespace EngineEditor.Views
             return resolvedPath;
         }
 
+        /// <summary>Формирует снимок сцены и ставит его применение в очередь потока SFML.</summary>
         public void SendSceneToEngine(
             SceneModel scene,
             bool playMusic = false,
@@ -2090,6 +2410,7 @@ namespace EngineEditor.Views
             _runtimeActions.Enqueue(() => ApplySceneToEngine(update, playMusic, recordHistory));
         }
 
+        /// <summary>Выполняет все P/Invoke-вызовы для отображения сцены (фон, 2 спрайта, погода, анимация, выборы, музыка).</summary>
         private static void ApplySceneToEngine(RuntimeSceneUpdate scene, bool playMusic, bool recordHistory)
         {
             Engine.UpdateScene(
@@ -2099,6 +2420,17 @@ namespace EngineEditor.Views
                 scene.CharacterSprite,
                 scene.CharacterX,
                 scene.CharacterY);
+            // Второй персонаж слегка затемняется, когда реплику произносит основной персонаж.
+            bool hasSecondary = !string.IsNullOrEmpty(scene.SecondaryCharacterSprite);
+            TrySetSecondaryCharacter(
+                scene.SecondaryCharacterSprite,
+                scene.SecondaryCharacterX,
+                scene.SecondaryCharacterY,
+                primaryDimmed: false,
+                secondaryDimmed: hasSecondary && !string.IsNullOrEmpty(scene.CharacterSprite));
+            if (!string.IsNullOrWhiteSpace(scene.Weather))
+                TrySetWeather(scene.Weather);
+
             Engine.SetCharacterAnimation(scene.CharacterAnimation);
             TrySetWindowColors(scene.WindowColor, scene.WindowAccentColor);
             Engine.UpdateChoices(scene.Choice1, scene.Choice2, scene.Choice3, scene.Choice4);
@@ -2110,6 +2442,35 @@ namespace EngineEditor.Views
                 Engine.PlayMusic(scene.Music);
         }
 
+        /// <summary>Безопасный вызов <see cref="Engine.SetSecondaryCharacter"/> (игнорируется на старой DLL).</summary>
+        private static void TrySetSecondaryCharacter(string sprite, float x, float y, bool primaryDimmed, bool secondaryDimmed)
+        {
+            try { Engine.SetSecondaryCharacter(sprite, x, y, primaryDimmed, secondaryDimmed); }
+            catch (EntryPointNotFoundException) { }
+        }
+
+        /// <summary>Безопасный вызов <see cref="Engine.SetWeather"/> (игнорируется на старой DLL).</summary>
+        private static void TrySetWeather(string? weather)
+        {
+            try { Engine.SetWeather(weather ?? "None"); }
+            catch (EntryPointNotFoundException) { }
+        }
+
+        /// <summary>Безопасный вызов <see cref="Engine.ShowToast"/> для показа всплывающих уведомлений.</summary>
+        private static void TryShowToast(string title, string subtitle, bool isGold)
+        {
+            try { Engine.ShowToast(title, subtitle, isGold); }
+            catch (EntryPointNotFoundException) { }
+        }
+
+        /// <summary>Безопасный вызов <see cref="Engine.StartPuzzle2D"/> для перехода в 2D пиксельный режим.</summary>
+        private static void TryStartPuzzle2D(string spec, string title, string accent)
+        {
+            try { Engine.StartPuzzle2D(spec, title, accent); }
+            catch (EntryPointNotFoundException) { }
+        }
+
+        /// <summary>Сохраняет список открытых достижений проекта в глобальный файл <c>*-achievements.json</c>.</summary>
         private void PersistAchievementsToDisk()
         {
             if (string.IsNullOrWhiteSpace(_currentProjectPath))
@@ -2125,6 +2486,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Сбрасывает переменные, историю просмотров и Блокнот, после чего начинает новую игру с первого узла.</summary>
         private void StartNewGameFromMenu()
         {
             var firstScene = Scenes.FirstOrDefault();
@@ -2142,6 +2504,7 @@ namespace EngineEditor.Views
             NavigateToScene(firstScene);
         }
 
+        /// <summary>Безопасный вызов <see cref="Engine.SetWindowColors"/> для цветового кодирования миров.</summary>
         private static void TrySetWindowColors(string windowColor, string accentColor)
         {
             try
@@ -2153,6 +2516,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Безопасное переключение видимости Главного меню в C++ ядре.</summary>
         private static void TrySetMainMenuVisible(bool visible)
         {
             try
@@ -2164,6 +2528,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Мгновенно применяет изменённые настройки Главного меню к открытому окну игры.</summary>
         private void OnMainMenuSettingsChanged(object? sender, RoutedEventArgs e)
         {
             if (!_isEngineRunning)
@@ -2173,6 +2538,7 @@ namespace EngineEditor.Views
             QueueRuntimeAction(() => ApplyMainMenuStyleSnapshot(snapshot));
         }
 
+        /// <summary>Снимает неизменяемый кортеж настроек Главного меню для передачи в поток SFML.</summary>
         private (string Title, string Subtitle, string Footer, string PanelHex, string AccentHex, string TitleHex) CaptureMainMenuStyleSnapshot()
         {
             string fallbackTitle = _currentProjectPath is not null
@@ -2190,6 +2556,7 @@ namespace EngineEditor.Views
                 MainMenuSettings.TitleColor?.Trim() ?? "");
         }
 
+        /// <summary>Применяет оформление Главного меню в нативном ядре (с откатом к <see cref="TrySetGameTitle"/> на старой DLL).</summary>
         private static void ApplyMainMenuStyleSnapshot(
             (string Title, string Subtitle, string Footer, string PanelHex, string AccentHex, string TitleHex) style)
         {
@@ -2209,6 +2576,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Запасной способ передать только заголовок игры на старой версии DLL.</summary>
         private static void TrySetGameTitle(string title)
         {
             try
@@ -2220,12 +2588,17 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Помещает делегат в потокобезопасную очередь выполнения внутри главного цикла SFML.</summary>
         private void QueueRuntimeAction(Action action)
         {
             if (_isEngineRunning)
                 _runtimeActions.Enqueue(action);
         }
 
+        /// <summary>
+        /// Запускает игровое окно SFML в отдельном STA-потоке: валидирует проект, загружает профиль достижений,
+        /// инициализирует C++ ядро и крутит цикл 60 FPS (<see cref="Engine.TickEngine"/>) с разбором очереди <c>_runtimeActions</c>.
+        /// </summary>
         public void OnStartEngineClick(object? sender, RoutedEventArgs e)
         {
             if (_isEngineRunning || _engineThread?.IsAlive == true) return;
@@ -2362,6 +2735,7 @@ namespace EngineEditor.Views
             engineThread.Start();
         }
 
+        /// <summary>Опрашивает буфер ошибок <c>EngineCore.dll</c> и пересылает сообщения о битых файлах в консоль/диалог.</summary>
         private void ReportNativeErrors()
         {
             if (!_nativeErrorApiSupported)
@@ -2387,6 +2761,7 @@ namespace EngineEditor.Views
             }
         }
 
+        /// <summary>Выводит сообщение об ошибке в консоль редактора, а в режиме плеера показывает модальное окно ошибки.</summary>
         private void ShowRuntimeDiagnostic(string message)
         {
             SetProjectStatus(message, isError: true);
@@ -2420,6 +2795,7 @@ namespace EngineEditor.Views
             dialog.Show();
         }
 
+        /// <summary>В случае критической ошибки в режиме <c>--play</c> снова показывает окно, чтобы пользователь увидел текст ошибки.</summary>
         private void ShowPlayerError(string message)
         {
             SetProjectStatus(message, isError: true);
@@ -2432,13 +2808,16 @@ namespace EngineEditor.Views
             Show();
         }
 
+        /// <summary>Подставляет значения переменных вида <c>{Shards}</c> в текст реплики или варианта выбора.</summary>
         private string ProcessTextVariables(string rawText)
         {
             return StoryRuntimeLogic.SubstituteTextVariables(rawText, GameVariables);
         }
 
+        /// <summary>Сигнализирует потоку SFML о необходимости остановить игровой цикл и закрыть окно.</summary>
         public void OnStopEngineClick(object? sender, RoutedEventArgs e) => _isEngineRunning = false;
 
+        /// <summary>Сохраняет раскладку редактора и корректно освобождает аудио, битмапы и игровой поток при закрытии окна.</summary>
         protected override void OnClosing(WindowClosingEventArgs e)
         {
             SaveWorkspaceSettings();

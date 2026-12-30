@@ -4,10 +4,15 @@ using System.Text.Json;
 
 namespace EngineEditor.Models;
 
+/// <summary>
+/// Пользовательские настройки раскладки окна редактора (размеры, позиция, ширина панелей и активные вкладки),
+/// сохраняемые между сессиями в <c>%LOCALAPPDATA%\MyGameNovella\editor-workspace.json</c>.
+/// </summary>
 public sealed class EditorWorkspaceSettings
 {
     public double WindowWidth { get; set; } = 1600;
     public double WindowHeight { get; set; } = 960;
+    // int.MinValue означает «позиция окна не задана — использовать центр экрана».
     public int PositionX { get; set; } = int.MinValue;
     public int PositionY { get; set; } = int.MinValue;
     public double HierarchyWidth { get; set; } = 242;
@@ -16,10 +21,15 @@ public sealed class EditorWorkspaceSettings
     public int InspectorTab { get; set; }
     public int BottomTab { get; set; }
 
+    /// <summary>Путь к файлу настроек рабочего пространства по умолчанию.</summary>
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "MyGameNovella", "editor-workspace.json");
 
+    /// <summary>
+    /// Загружает сохранённую раскладку панелей. При отсутствии, повреждении или выходе размеров за границы
+    /// безопасно возвращает значения по умолчанию.
+    /// </summary>
     public static EditorWorkspaceSettings Load(string? path = null, Action<string>? onError = null)
     {
         try
@@ -46,6 +56,7 @@ public sealed class EditorWorkspaceSettings
         }
     }
 
+    /// <summary>Атомарно сохраняет текущие размеры окна и панелей через временный <c>.tmp</c>-файл.</summary>
     public void Save(string? path = null)
     {
         string file = path ?? DefaultPath;
@@ -57,6 +68,7 @@ public sealed class EditorWorkspaceSettings
         File.Move(temporaryFile, file, overwrite: true);
     }
 
+    /// <summary>Ограничивает размеры окна доступной рабочей областью монитора, чтобы оно не уходило за экран.</summary>
     public void ClampToAvailableSize(double availableWidth, double availableHeight)
     {
         if (!double.IsFinite(availableWidth) || !double.IsFinite(availableHeight)
@@ -67,6 +79,7 @@ public sealed class EditorWorkspaceSettings
         WindowHeight = Math.Clamp(WindowHeight, Math.Min(720, availableHeight), availableHeight);
     }
 
+    /// <summary>Проверяет, что все числовые параметры раскладки конечны и находятся в разумных пределах.</summary>
     public bool IsValid() =>
         double.IsFinite(WindowWidth) && WindowWidth is >= 1120 and <= 10000 &&
         double.IsFinite(WindowHeight) && WindowHeight is >= 720 and <= 10000 &&

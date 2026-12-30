@@ -8,6 +8,10 @@ using System.Text.Json.Serialization;
 
 namespace EngineEditor.Models
 {
+    /// <summary>
+    /// Настройки оформления Главного меню новеллы (тексты и HEX-цвета),
+    /// сохраняемые внутри файла проекта <c>.novel</c>.
+    /// </summary>
     public sealed class MainMenuSettings : INotifyPropertyChanged
     {
         private string _title = "";
@@ -17,42 +21,49 @@ namespace EngineEditor.Models
         private string _accentColor = "";
         private string _titleColor = "";
 
+        /// <summary>Крупный заголовок игры на экране Главного меню.</summary>
         public string Title
         {
             get => _title;
             set { _title = value ?? ""; OnPropertyChanged(); }
         }
 
+        /// <summary>Подзаголовок/слоган под названием игры.</summary>
         public string Subtitle
         {
             get => _subtitle;
             set { _subtitle = value ?? ""; OnPropertyChanged(); }
         }
 
+        /// <summary>Нижняя строка подписи (например, версия или название новеллы).</summary>
         public string FooterText
         {
             get => _footerText;
             set { _footerText = value ?? ""; OnPropertyChanged(); }
         }
 
+        /// <summary>Цвет фона панели меню в формате <c>#RRGGBB</c> (пусто — палитра по умолчанию).</summary>
         public string BackgroundColor
         {
             get => _backgroundColor;
             set { _backgroundColor = value ?? ""; OnPropertyChanged(); }
         }
 
+        /// <summary>Акцентный цвет кнопок, рамок и выделений в формате <c>#RRGGBB</c>.</summary>
         public string AccentColor
         {
             get => _accentColor;
             set { _accentColor = value ?? ""; OnPropertyChanged(); }
         }
 
+        /// <summary>Цвет текста заголовка в формате <c>#RRGGBB</c>.</summary>
         public string TitleColor
         {
             get => _titleColor;
             set { _titleColor = value ?? ""; OnPropertyChanged(); }
         }
 
+        /// <summary>Копирует все поля оформления из другого экземпляра настроек.</summary>
         public void CopyFrom(MainMenuSettings? other)
         {
             Title = other?.Title ?? "";
@@ -64,10 +75,15 @@ namespace EngineEditor.Models
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
+
+        /// <summary>Уведомляет привязки Avalonia UI об изменении свойства.</summary>
         private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }
 
+    /// <summary>
+    /// Корневой JSON-документ проекта <c>.novel</c>: версия формата, настройки меню и список узлов.
+    /// </summary>
     public sealed class ProjectDocument
     {
         public int FormatVersion { get; set; } = ProjectFileService.CurrentFormatVersion;
@@ -75,8 +91,14 @@ namespace EngineEditor.Models
         public List<SceneModel> Scenes { get; set; } = new();
     }
 
+    /// <summary>
+    /// Сервис сериализации, десериализации, миграции и нормализации проектов <c>.novel</c>.
+    /// Обеспечивает обратную совместимость со старыми файлами (массив сцен без обёртки)
+    /// и синхронизацию пар <c>TargetSceneId</c> / <c>TargetSceneName</c>.
+    /// </summary>
     public static class ProjectFileService
     {
+        /// <summary>Текущая поддерживаемая версия схемы файла проекта.</summary>
         public const int CurrentFormatVersion = 1;
 
         private static readonly JsonSerializerOptions SerializerOptions = new()
@@ -87,10 +109,16 @@ namespace EngineEditor.Models
             DefaultIgnoreCondition = JsonIgnoreCondition.Never
         };
 
+        /// <summary>Загружает только список сцен из JSON-строки проекта.</summary>
         public static List<SceneModel> Load(string json) => LoadDocument(json).Scenes;
 
+        /// <summary>
+        /// Разбирает JSON-текст файла <c>.novel</c>, проверяет версию формата,
+        /// при необходимости мигрирует устаревший массив сцен и нормализует все переходы.
+        /// </summary>
         public static ProjectDocument LoadDocument(string json)
         {
+            // Удаляем возможный UTF-8 BOM, который иногда добавляют текстовые редакторы Windows.
             json = (json ?? "").TrimStart('\uFEFF');
             using var parsed = JsonDocument.Parse(json);
             List<SceneModel>? scenes;
@@ -99,10 +127,12 @@ namespace EngineEditor.Models
 
             if (isLegacy)
             {
+                // Устаревший формат: корень файла — просто массив сцен.
                 scenes = JsonSerializer.Deserialize<List<SceneModel>>(json, SerializerOptions);
             }
             else if (parsed.RootElement.ValueKind == JsonValueKind.Object)
             {
+                // Современный формат: объект с обязательным полем formatVersion.
                 var hasVersion = parsed.RootElement.EnumerateObject()
                     .Any(property => string.Equals(property.Name, "formatVersion", StringComparison.OrdinalIgnoreCase));
                 if (!hasVersion)
@@ -136,6 +166,9 @@ namespace EngineEditor.Models
             };
         }
 
+        /// <summary>
+        /// Проверяет целостность графа и сериализует проект в форматированный JSON.
+        /// </summary>
         public static string Save(IEnumerable<SceneModel> sourceScenes, MainMenuSettings? mainMenu = null)
         {
             var scenes = sourceScenes.ToList();
@@ -145,6 +178,10 @@ namespace EngineEditor.Models
                 SerializerOptions);
         }
 
+        /// <summary>
+        /// Проверяет обязательные поля сцен, уникальность ID и синхронизирует все ссылки
+        /// переходов между узлами (чтобы ID и имя цели всегда соответствовали друг другу).
+        /// </summary>
         private static void ValidateAndNormalize(IList<SceneModel> scenes, bool migrateMissingIds)
         {
             if (scenes.Count == 0)
@@ -164,6 +201,7 @@ namespace EngineEditor.Models
                 scene.Choices ??= new System.Collections.ObjectModel.ObservableCollection<ChoiceModel>();
             }
 
+            // Проверяем, что в проекте нет двух сцен с одинаковым стабильным ID.
             var duplicateId = scenes.GroupBy(scene => scene.Id, StringComparer.Ordinal)
                 .FirstOrDefault(group => group.Count() > 1);
             if (duplicateId is not null)
@@ -173,6 +211,7 @@ namespace EngineEditor.Models
             var byName = scenes.GroupBy(scene => scene.Name, StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
 
+            // Нормализуем основной переход, ветви Condition и все варианты Choice.
             foreach (var scene in scenes)
             {
                 NormalizeReference(scene.Name, scene.TargetSceneName, scene.TargetSceneId,
@@ -192,6 +231,11 @@ namespace EngineEditor.Models
             }
         }
 
+        /// <summary>
+        /// Разрешает одну ссылку перехода (приоритет у <paramref name="targetId"/>,
+        /// запасной вариант — поиск по уникальному имени <paramref name="targetName"/>)
+        /// и записывает актуальную пару (ID, Name) обратно в модель.
+        /// </summary>
         private static void NormalizeReference(
             string sourceName,
             string targetName,

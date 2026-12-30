@@ -8,26 +8,49 @@ using MoonSharp.Interpreter;
 
 namespace EngineEditor.Models
 {
+    /// <summary>Уровень важности сообщения валидации проекта.</summary>
     public enum StoryDiagnosticSeverity
     {
         Warning,
         Error
     }
 
+    /// <summary>Одна диагностическая запись о потенциальной проблеме или ошибке в проекте новеллы.</summary>
     public sealed record StoryDiagnostic(StoryDiagnosticSeverity Severity, string Message);
 
+    /// <summary>
+    /// Статический валидатор проекта <c>.novel</c>.
+    /// Проверяет целостность графа переходов, существование файлов ресурсов (фонов, спрайтов, аудио),
+    /// корректность условий, системных команд, 2D-головоломок и синтаксиса Lua-скриптов.
+    /// </summary>
     public static class StoryProjectValidator
     {
+        // Допустимые типы узлов графа (v0.9.4 включает узел Exploration для 2D-головоломок).
         private static readonly HashSet<string> SupportedNodeTypes =
-            new(StringComparer.Ordinal) { "Dialogue", "Choice", "Action", "Condition" };
+            new(StringComparer.Ordinal) { "Dialogue", "Choice", "Action", "Condition", "Exploration" };
 
+        // Допустимые операторы сравнения в узле Condition.
         private static readonly HashSet<string> SupportedConditionOperators =
             new(StringComparer.Ordinal) { "==", "!=", ">", "<", ">=", "<=" };
 
+        // Допустимые типы погодных частиц (сравнение без учёта регистра).
+        private static readonly HashSet<string> SupportedWeatherTypes =
+            new(StringComparer.OrdinalIgnoreCase) { "", "None", "Rain", "Fog", "Fireflies", "Shards" };
+
+        // Встроенные пресеты 2D-комнат + пользовательский режим custom.
+        private static readonly HashSet<string> SupportedPuzzlePresets =
+            new(StringComparer.OrdinalIgnoreCase) { "yuna_room", "misty_shrine", "glass_labyrinth", "custom" };
+
+        // Регулярное выражение для поиска вызовов play_music / play_sound внутри Lua-скриптов.
         private static readonly Regex LuaAssetCallPattern = new(
             @"\b(?:play_music|play_sound)\s*\(\s*(['""])(?<path>[^'""]+)\1",
             RegexOptions.CultureInvariant);
 
+        /// <summary>
+        /// Выполняет полную проверку всех сцен проекта и возвращает список найденных предупреждений и ошибок.
+        /// </summary>
+        /// <param name="sourceScenes">Коллекция узлов проекта.</param>
+        /// <param name="assetBaseDirectory">Каталог проекта для проверки существования файлов ресурсов (null — пропустить проверку диска).</param>
         public static IReadOnlyList<StoryDiagnostic> Validate(
             IEnumerable<SceneModel> sourceScenes,
             string? assetBaseDirectory = null)
@@ -41,6 +64,7 @@ namespace EngineEditor.Models
                 return diagnostics;
             }
 
+            // Проверяем уникальность GUID-идентификаторов узлов.
             foreach (var duplicate in scenes.GroupBy(scene => scene.Id, StringComparer.Ordinal).Where(group => group.Count() > 1))
                 diagnostics.Add(new StoryDiagnostic(StoryDiagnosticSeverity.Error, $"Повторяется ID сцены «{duplicate.Key}»."));
 
@@ -55,10 +79,18 @@ namespace EngineEditor.Models
                 if (!SupportedNodeTypes.Contains(scene.NodeType))
                     diagnostics.Add(new StoryDiagnostic(StoryDiagnosticSeverity.Error, $"Сцена «{scene.Name}» имеет неизвестный тип «{scene.NodeType}»."));
 
+                // Проверяем существование всех графических и аудиоресурсов сцены.
                 ValidateAsset(scene, scene.Background, "фон", assetBaseDirectory, diagnostics);
                 ValidateAsset(scene, scene.CharacterSprite, "спрайт персонажа", assetBaseDirectory, diagnostics);
+                ValidateAsset(scene, scene.SecondaryCharacterSprite, "спрайт второго персонажа", assetBaseDirectory, diagnostics);
                 ValidateAsset(scene, scene.Music, "музыка", assetBaseDirectory, diagnostics);
                 ValidateReference(scenes, scene.Name, scene.TargetSceneId, scene.TargetSceneName, "обычный переход", diagnostics);
+
+                // Проверяем корректность указанного погодного эффекта.
+                if (!SupportedWeatherTypes.Contains((scene.Weather ?? "").Trim()))
+                    diagnostics.Add(new StoryDiagnostic(
+                        StoryDiagnosticSeverity.Error,
+                        $"Сцена «{scene.Name}»: неизвестный тип погоды «{scene.Weather}» (допустимы: None, Rain, Fog, Fireflies, Shards)."));
 
                 if (scene.NodeType == "Choice")
                 {
@@ -85,12 +117,35 @@ namespace EngineEditor.Models
                     ValidateReference(scenes, scene.Name, scene.TargetSceneIfFalseId, scene.TargetSceneIfFalse, "ветвь false", diagnostics);
                 }
 
+                if (scene.NodeType == "Exploration")
+                {
+                    string preset = (scene.PuzzlePreset ?? "").Trim();
+                    if (string.IsNullOrWhiteSpace(preset) || !SupportedPuzzlePresets.Contains(preset))
+                    {
+                        diagnostics.Add(new StoryDiagnostic(
+                            StoryDiagnosticSeverity.Error,
+                            $"2D-головоломка «{scene.Name}»: неизвестный пресет «{scene.PuzzlePreset}» (допустимы: yuna_room, misty_shrine, glass_labyrinth, custom)."));
+                    }
+                    else if (string.Equals(preset, "custom", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(scene.PuzzleConfig))
+                    {
+                        diagnostics.Add(new StoryDiagnostic(
+                            StoryDiagnosticSeverity.Error,
+                            $"2D-головоломка «{scene.Name}»: для пресета custom необходимо заполнить конфигурацию карты PuzzleConfig."));
+                    }
+
+                    if (string.IsNullOrWhiteSpace(scene.TargetSceneId) && string.IsNullOrWhiteSpace(scene.TargetSceneName))
+                        diagnostics.Add(new StoryDiagnostic(
+                            StoryDiagnosticSeverity.Warning,
+                            $"2D-головоломка «{scene.Name}» не имеет следующего перехода после завершения."));
+                }
+
                 if (scene.NodeType == "Action" && string.IsNullOrWhiteSpace(scene.TargetSceneId) && string.IsNullOrWhiteSpace(scene.TargetSceneName))
                     diagnostics.Add(new StoryDiagnostic(StoryDiagnosticSeverity.Warning, $"Действие «{scene.Name}» не имеет следующего перехода."));
 
                 if (scene.NodeType == "Action")
                     ValidateSystemCommand(scene, assetBaseDirectory, diagnostics);
 
+                // Проверяем синтаксис Lua и относительность путей к аудио внутри скриптов.
                 if (!string.IsNullOrWhiteSpace(scene.LuaScript))
                 {
                     try
@@ -111,7 +166,6 @@ namespace EngineEditor.Models
                                 StoryDiagnosticSeverity.Error,
                                 $"Lua-сценарий «{scene.Name}»: путь к ресурсу должен быть относительным к проекту: «{luaAssetPath}»."));
                         }
-
                         else
                         {
                             ValidateAsset(scene, luaAssetPath, "ресурс Lua", assetBaseDirectory, diagnostics);
@@ -123,6 +177,7 @@ namespace EngineEditor.Models
             return diagnostics;
         }
 
+        /// <summary>Проверяет, не пытается ли относительный путь выйти за пределы каталога проекта через «..».</summary>
         private static bool IsProjectTraversalPath(string assetPath)
         {
             string normalized = assetPath.Replace('\\', '/');
@@ -131,6 +186,7 @@ namespace EngineEditor.Models
                 || normalized.EndsWith("/..", StringComparison.Ordinal);
         }
 
+        /// <summary>Проверяет синтаксис и аргументы системной команды узла Action.</summary>
         private static void ValidateSystemCommand(
             SceneModel scene,
             string? assetBaseDirectory,
@@ -166,6 +222,7 @@ namespace EngineEditor.Models
                     break;
                 case "stopmusic":
                 case "stopsound":
+                case "autosave":
                     if (argument.Length > 0)
                         AddError($"команда {command} не принимает аргумент.");
                     break;
@@ -202,6 +259,10 @@ namespace EngineEditor.Models
                     if (hexColor.Length != 6 || !uint.TryParse(hexColor, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _))
                         AddError("цвет вспышки должен иметь формат #RRGGBB.");
                     break;
+                case "weather":
+                    if (string.IsNullOrWhiteSpace(argument) || !SupportedWeatherTypes.Contains(argument))
+                        AddError("команда weather ожидает значение: None, Rain, Fog, Fireflies или Shards.");
+                    break;
                 case "noteadd":
                 case "notecross":
                     {
@@ -217,12 +278,20 @@ namespace EngineEditor.Models
                             AddError("команда achievement ожидает формат «id | Название | Описание».");
                     }
                     break;
+                case "toast":
+                    {
+                        string[] toastParts = argument.Split('|', 2);
+                        if (string.IsNullOrWhiteSpace(toastParts[0]))
+                            AddError("команда toast ожидает формат «Заголовок | Подзаголовок».");
+                    }
+                    break;
                 default:
                     AddError($"неизвестная команда «{parts[0].Trim()}».");
                     break;
             }
         }
 
+        /// <summary>Проверяет, что указанный файл ресурса существует относительно каталога проекта.</summary>
         private static void ValidateAsset(
             SceneModel scene,
             string assetPath,
@@ -251,6 +320,7 @@ namespace EngineEditor.Models
             }
         }
 
+        /// <summary>Проверяет корректность ссылки на целевую сцену (по ID или по уникальному имени).</summary>
         private static void ValidateReference(
             IReadOnlyCollection<SceneModel> scenes,
             string sourceName,

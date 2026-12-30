@@ -4,7 +4,10 @@ using Avalonia.Data.Converters;
 
 namespace EngineEditor.Converters
 {
-    // Возвращает true, если NodeType (value) совпадает со строкой-параметром
+    /// <summary>
+    /// Конвертер Avalonia XAML: возвращает <c>true</c>, если <c>NodeType</c> равен строке-параметру
+    /// (используется для показа секций Инспектора только для нужного типа узла).
+    /// </summary>
     public class NodeTypeEqualsConverter : IValueConverter
     {
         public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
@@ -16,7 +19,9 @@ namespace EngineEditor.Converters
             => throw new NotSupportedException();
     }
 
-    // Возвращает true, если NodeType (value) НЕ совпадает со строкой-параметром
+    /// <summary>
+    /// Инверсный конвертер Avalonia XAML: возвращает <c>true</c>, если <c>NodeType</c> НЕ совпадает с параметром.
+    /// </summary>
     public class NodeTypeNotEqualsConverter : IValueConverter
     {
         public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)

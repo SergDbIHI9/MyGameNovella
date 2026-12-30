@@ -6,16 +6,28 @@ using System.Text.RegularExpressions;
 
 namespace EngineEditor.Models
 {
+    /// <summary>
+    /// Чистая логика выполнения графа истории (не зависит от UI и SFML,
+    /// благодаря чему полностью покрыта модульными тестами).
+    /// Отвечает за поиск целевых сцен, вычисление условий, операции над переменными
+    /// и подстановку переменных вида <c>{Shards}</c> в реплики.
+    /// </summary>
     public static partial class StoryRuntimeLogic
     {
+        // Регулярное выражение для команд вида "Shards = 1", "TrustYuna + 2", "Sanity - 5.5".
         private static readonly Regex VariableAssignmentPattern = new(
             @"^\s*(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*(?<operator>=|\+|-)\s*(?<value>[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*$",
             RegexOptions.CultureInvariant);
 
+        // Регулярное выражение для поиска подстановок переменных "{ИмяПеременной}" в тексте.
         private static readonly Regex TextVariablePattern = new(
             @"\{([A-Za-z_][A-Za-z0-9_]*)\}",
             RegexOptions.CultureInvariant);
 
+        /// <summary>
+        /// Находит целевую сцену по её стабильному ID (приоритетно) или по уникальному имени.
+        /// Возвращает <c>null</c>, если оба поля пусты (конец ветки).
+        /// </summary>
         public static SceneModel? ResolveTarget(
             IEnumerable<SceneModel> scenes,
             string? targetId,
@@ -32,6 +44,7 @@ namespace EngineEditor.Models
             if (string.IsNullOrWhiteSpace(targetName))
                 return null;
 
+            // Берём не более 2 совпадений, чтобы быстро обнаружить неоднозначное имя.
             var matches = sceneList.Where(scene => scene.Name == targetName).Take(2).ToArray();
             return matches.Length switch
             {
@@ -41,6 +54,10 @@ namespace EngineEditor.Models
             };
         }
 
+        /// <summary>
+        /// Вычисляет логическое условие узла <c>Condition</c> относительно текущего словаря переменных.
+        /// Если переменная ещё не задавалась, её значение считается равным <c>0</c>.
+        /// </summary>
         public static bool EvaluateCondition(
             SceneModel scene,
             IReadOnlyDictionary<string, float> variables)
@@ -66,6 +83,10 @@ namespace EngineEditor.Models
             };
         }
 
+        /// <summary>
+        /// Разбирает и применяет арифметическую команду над числовой переменной (<c>=</c>, <c>+</c>, <c>-</c>).
+        /// Защищает словарь от <c>NaN</c> и переполнения (<c>Infinity</c>).
+        /// </summary>
         public static void ApplyVariableCommand(string expression, IDictionary<string, float> variables)
         {
             if (string.IsNullOrWhiteSpace(expression))
@@ -97,6 +118,10 @@ namespace EngineEditor.Models
             variables[name] = newValue;
         }
 
+        /// <summary>
+        /// Заменяет шаблоны <c>{ИмяПеременной}</c> в тексте реплики или кнопки выбора на их значения.
+        /// Неизвестные шаблоны остаются в исходном виде, чтобы автор сразу заметил опечатку.
+        /// </summary>
         public static string SubstituteTextVariables(
             string? text,
             IReadOnlyDictionary<string, float> variables)

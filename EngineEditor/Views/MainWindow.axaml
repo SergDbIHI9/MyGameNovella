@@ -95,6 +95,9 @@
                     <Border Classes="palette-item" BorderBrush="#4AA6B4" BorderThickness="1" CornerRadius="7" Padding="10" Cursor="Hand" PointerPressed="OnPaletteItemPointerPressed" Tag="Condition">
                         <TextBlock Text="＋  Условие" Foreground="#E8EDF7" FontSize="12" FontWeight="Medium"/>
                     </Border>
+                    <Border Classes="palette-item" BorderBrush="#2E9E7A" BorderThickness="1" CornerRadius="7" Padding="10" Cursor="Hand" PointerPressed="OnPaletteItemPointerPressed" Tag="Exploration">
+                        <TextBlock Text="＋  2D Головоломка" Foreground="#E8EDF7" FontSize="12" FontWeight="Medium"/>
+                    </Border>
                     <Button Content="Удалить выбранный узел" Click="OnDeleteSceneClick" HorizontalAlignment="Stretch" Margin="0,4,0,0" Background="#39212B" BorderBrush="#744055" Foreground="#F1C5D3"/>
                 </StackPanel>
             </Grid>
@@ -231,6 +234,25 @@
                         </StackPanel>
                     </Grid>
 
+                    <TextBlock Text="Второй персонаж (спрайт, опционально)" Foreground="#aaa" FontSize="11"/>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <TextBox Grid.Column="0" Text="{Binding SecondaryCharacterSprite, Mode=TwoWay}" PlaceholderText="Assets/char_mika.png" LostFocus="OnAnyFieldChanged"/>
+                        <Button Grid.Column="1" Content="Импорт" Click="OnBrowseAssetClick" Tag="SecondaryCharacterSprite" Padding="8,5"/>
+                    </Grid>
+                    <Grid ColumnDefinitions="*, 8, *">
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="X 2-го персонажа" Foreground="#aaa" FontSize="11"/>
+                            <TextBox Text="{Binding SecondaryCharacterX, Mode=TwoWay}" LostFocus="OnAnyFieldChanged"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Y 2-го персонажа" Foreground="#aaa" FontSize="11"/>
+                            <TextBox Text="{Binding SecondaryCharacterY, Mode=TwoWay}" LostFocus="OnAnyFieldChanged"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock Text="Погода сцены (None / Rain / Fog / Fireflies / Shards)" Foreground="#aaa" FontSize="11"/>
+                    <TextBox Text="{Binding Weather, Mode=TwoWay}" PlaceholderText="Пусто — без изменений" LostFocus="OnAnyFieldChanged"/>
+
                     <TextBlock Text="Музыка" Foreground="#aaa" FontSize="11"/>
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                         <TextBox Grid.Column="0" Text="{Binding Music, Mode=TwoWay}"/>
@@ -265,12 +287,40 @@
                     <StackPanel Spacing="8" IsVisible="{Binding NodeType, Converter={StaticResource NodeTypeEquals}, ConverterParameter=Action}">
                         <Separator Background="#2A2A35" Margin="0,4"/>
                         <TextBlock Text="СИСТЕМНАЯ КОМАНДА" Foreground="#e83e8c" FontSize="12" FontWeight="Bold" FontFamily="Consolas"/>
-                        <TextBlock Text="PlayMusic: файл.mp3 • StopMusic • Volume: 50 • FadeOut: 2 • FontSize: 24&#x0a;SetVar: HP - 10 • Shake: 1.5 • Flash: #FFFFFF" Foreground="#666" FontSize="10" TextWrapping="Wrap"/>
-                        <TextBox Text="{Binding SystemCommand, Mode=TwoWay}" PlaceholderText="Например: PlayMusic: music/theme.ogg" LostFocus="OnAnyFieldChanged"/>
+                        <TextBlock Text="NoteAdd • NoteCross • Achievement • Weather • AutoSave • Toast • SetVar • Shake • Flash • PlaySound" Foreground="#666" FontSize="10" TextWrapping="Wrap"/>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <ComboBox Grid.Column="0" x:Name="CommandTemplateBox" SelectedIndex="0" HorizontalAlignment="Stretch">
+                                <ComboBoxItem Content="NoteAdd: Персонаж | Факт"/>
+                                <ComboBoxItem Content="NoteCross: Персонаж | Факт"/>
+                                <ComboBoxItem Content="Achievement: id | Название | Описание"/>
+                                <ComboBoxItem Content="Weather: Rain"/>
+                                <ComboBoxItem Content="SetVar: Shards + 1"/>
+                                <ComboBoxItem Content="Shake: 0.8"/>
+                                <ComboBoxItem Content="Flash: #E62E45"/>
+                                <ComboBoxItem Content="PlaySound: Assets/Audio/sfx_glass.wav"/>
+                                <ComboBoxItem Content="AutoSave"/>
+                                <ComboBoxItem Content="Toast: Заголовок | Сообщение"/>
+                            </ComboBox>
+                            <Button Grid.Column="1" Content="Вставить" Click="OnInsertCommandTemplateClick" Padding="8,5"/>
+                        </Grid>
+                        <TextBox Text="{Binding SystemCommand, Mode=TwoWay}" PlaceholderText="Например: NoteAdd: Юна | Ключ-кулон" LostFocus="OnAnyFieldChanged"/>
                         <Button Content="Импортировать звуковой эффект" Click="OnBrowseAssetClick" Tag="Sound" HorizontalAlignment="Stretch" Padding="8,5"/>
                         <TextBlock Text="LUA СКРИПТ (необязательно)" Foreground="#e83e8c" FontSize="12" FontWeight="Bold" FontFamily="Consolas" Margin="0,6,0,0"/>
-                        <TextBlock Text="Доступны функции движка: get_var, set_var, play_music, play_sound, stop_music, stop_sound, set_volume, fade_music, set_font_size, shake, flash. Файловый ввод-вывод отключён." Foreground="#666" FontSize="10" TextWrapping="Wrap"/>
+                        <TextBlock Text="Функции: get_var, set_var, play_music, play_sound, stop_music, stop_sound, set_volume, fade_music, set_font_size, shake, flash, add_note, cross_note, unlock_achievement, set_weather." Foreground="#666" FontSize="10" TextWrapping="Wrap"/>
                         <TextBox Text="{Binding LuaScript, Mode=TwoWay}" PlaceholderText="set_var('HP', get_var('HP') + 1)" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="110" FontFamily="Consolas" LostFocus="OnAnyFieldChanged"/>
+                    </StackPanel>
+
+                    <StackPanel Spacing="8" IsVisible="{Binding NodeType, Converter={StaticResource NodeTypeEquals}, ConverterParameter=Exploration}">
+                        <Separator Background="#2A2A35" Margin="0,4"/>
+                        <TextBlock Text="2D ПИКСЕЛЬНАЯ ГОЛОВОЛОМКА" Foreground="#2E9E7A" FontSize="12" FontWeight="Bold" FontFamily="Consolas"/>
+                        <TextBlock Text="Пресет карты (yuna_room / misty_shrine / glass_labyrinth / custom)" Foreground="#aaa" FontSize="10" TextWrapping="Wrap"/>
+                        <TextBox Text="{Binding PuzzlePreset, Mode=TwoWay}" PlaceholderText="yuna_room" LostFocus="OnAnyFieldChanged"/>
+                        <TextBlock Text="Заголовок комнаты" Foreground="#aaa" FontSize="11"/>
+                        <TextBox Text="{Binding PuzzleTitle, Mode=TwoWay}" PlaceholderText="Комната Юны" LostFocus="OnAnyFieldChanged"/>
+                        <TextBlock Text="Переменная для найденных секретов (опционально)" Foreground="#aaa" FontSize="11"/>
+                        <TextBox Text="{Binding PuzzleSecretVar, Mode=TwoWay}" PlaceholderText="HasMioDrawing" LostFocus="OnAnyFieldChanged"/>
+                        <TextBlock Text="Конфигурация кастомной карты (только для preset = custom)" Foreground="#aaa" FontSize="10" TextWrapping="Wrap"/>
+                        <TextBox Text="{Binding PuzzleConfig, Mode=TwoWay}" PlaceholderText="title=Комната&#x0a;row=###############&#x0a;obj=7,5,key,1,0,Ключ,Описание" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90" FontFamily="Consolas" LostFocus="OnAnyFieldChanged"/>
                     </StackPanel>
 
                     <StackPanel Spacing="8" IsVisible="{Binding NodeType, Converter={StaticResource NodeTypeEquals}, ConverterParameter=Choice}">
@@ -404,6 +454,23 @@
                             <Button Grid.Column="1" Content="Очистить" Click="OnClearConsoleClick" Padding="10,5"/>
                         </Grid>
                         <ListBox Grid.Row="1" ItemsSource="{Binding ConsoleMessages}" Background="#0C121B" Foreground="#D4DDF0">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" Padding="6,3" FontSize="11" FontFamily="Consolas"/>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Grid>
+                </TabItem>
+                <TabItem Header="Variables (Live)">
+                    <Grid RowDefinitions="Auto,*" Margin="10" RowSpacing="8">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,110,Auto,Auto" ColumnSpacing="8">
+                            <TextBox Grid.Column="0" x:Name="LiveVarNameBox" PlaceholderText="Имя переменной (например, Shards)"/>
+                            <TextBox Grid.Column="1" x:Name="LiveVarValueBox" PlaceholderText="Значение"/>
+                            <Button Grid.Column="2" Content="Установить" Click="OnSetLiveVariableClick" Padding="10,5"/>
+                            <Button Grid.Column="3" Content="Обновить" Click="OnRefreshLiveVariablesClick" Padding="10,5"/>
+                        </Grid>
+                        <ListBox Grid.Row="1" x:Name="LiveVariablesList" ItemsSource="{Binding LiveVariables}" Background="#0C121B" Foreground="#D4DDF0">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <TextBlock Text="{Binding}" Padding="6,3" FontSize="11" FontFamily="Consolas"/>

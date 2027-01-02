@@ -1,14 +1,36 @@
 using System;
+using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace EngineEditor
 {
     /// <summary>
-    /// Статическая P/Invoke-обёртка над нативной C++ библиотекой <c>EngineCore.dll</c> (SFML 3.1).
+    /// Статическая P/Invoke-обёртка над нативной C++ библиотекой <c>EngineCore</c> (<c>EngineCore.dll</c> / <c>libEngineCore.so</c>, SFML 3.1).
     /// Все строки передаются в кодировке UTF-8 (<see cref="UnmanagedType.LPUTF8Str"/>) с соглашением вызова <c>Cdecl</c>.
     /// </summary>
     public static class Engine
     {
+        static Engine()
+        {
+            NativeLibrary.SetDllImportResolver(typeof(Engine).Assembly, ResolveEngineCore);
+        }
+
+        private static IntPtr ResolveEngineCore(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
+        {
+            if (string.Equals(libraryName, "EngineCore", StringComparison.Ordinal) && !OperatingSystem.IsWindows())
+            {
+                string fileName = OperatingSystem.IsMacOS() ? "libEngineCore.dylib" : "libEngineCore.so";
+                string candidate = Path.Combine(AppContext.BaseDirectory, fileName);
+                if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out IntPtr localHandle))
+                    return localHandle;
+            }
+
+            if (NativeLibrary.TryLoad(libraryName, assembly, searchPath, out IntPtr defaultHandle))
+                return defaultHandle;
+
+            return IntPtr.Zero;
+        }
         // =====================================================================
         //  ЖИЗНЕННЫЙ ЦИКЛ ОКНА И РЕНДЕРА
         // =====================================================================

@@ -106,6 +106,10 @@ namespace EngineEditor.Views
         private Window? _activeDiagnosticDialog;
         private TextBlock? _activeDiagnosticText;
         private readonly List<string> _diagnosticLines = new();
+        private string? _nativeEngineLoadError;
+
+        private static string NativeCoreLibraryName =>
+            OperatingSystem.IsWindows() ? "EngineCore.dll" : (OperatingSystem.IsMacOS() ? "libEngineCore.dylib" : "libEngineCore.so");
 
         /// <summary>Создаёт окно в обычном режиме визуального редактора.</summary>
         public MainWindow() : this(null)
@@ -148,6 +152,8 @@ namespace EngineEditor.Views
                 {
                     var document = ProjectFileService.LoadDocument(File.ReadAllText(playProjectPath, Encoding.UTF8));
                     MainMenuSettings.CopyFrom(document.MainMenu);
+                    _currentProjectPath = Path.GetFullPath(playProjectPath);
+                    _isPlayerMode = true;
                     Scenes.Clear();
                     foreach (var scene in document.Scenes)
                         Scenes.Add(scene);
@@ -155,9 +161,8 @@ namespace EngineEditor.Views
                     UpdateUndoButtons();
                     RefreshFilteredScenes();
 
-                    _currentProjectPath = Path.GetFullPath(playProjectPath);
-                    _isPlayerMode = true;
                     RefreshProjectAssets();
+                    UpdateSelectedSceneDiagnostics();
                     ShowInTaskbar = false;
                     Opened += OnPlayerWindowOpened;
                     SetProjectStatus($"Запуск игры: {_currentProjectPath}", isError: false);
@@ -259,7 +264,8 @@ namespace EngineEditor.Views
         {
             if (!_nativeEngineAvailable)
             {
-                ShowPlayerError("Игра загружена, но запуск недоступен: рядом с приложением отсутствует EngineCore.dll или её зависимости.");
+                string details = string.IsNullOrWhiteSpace(_nativeEngineLoadError) ? "" : $"{Environment.NewLine}{_nativeEngineLoadError}";
+                ShowPlayerError($"Игра загружена, но запуск недоступен: рядом с приложением отсутствует {NativeCoreLibraryName} или её системные зависимости.{details}");
                 return;
             }
             Hide();
@@ -294,7 +300,8 @@ namespace EngineEditor.Views
             catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException)
             {
                 _nativeEngineAvailable = false;
-                SetProjectStatus($"Нативный preview отключён: EngineCore.dll или её зависимости недоступны. Редактор проектов продолжит работу. {ex.Message}", isError: true);
+                _nativeEngineLoadError = ex.Message;
+                SetProjectStatus($"Нативный preview отключён: {NativeCoreLibraryName} или её зависимости недоступны. Редактор проектов продолжит работу. {ex.Message}", isError: true);
                 return;
             }
 
@@ -2163,6 +2170,7 @@ namespace EngineEditor.Views
                 RefreshFilteredScenes();
                 RefreshReferenceNames();
                 RefreshProjectAssets();
+                UpdateSelectedSceneDiagnostics();
                 SetProjectStatus($"Открыт: {_currentProjectPath}", isError: false);
                 UpdateConnectionLine();
             }
@@ -2609,7 +2617,8 @@ namespace EngineEditor.Views
             if (_isEngineRunning || _engineThread?.IsAlive == true) return;
             if (!_nativeEngineAvailable)
             {
-                string message = "Не удалось запустить preview: EngineCore.dll или её зависимости отсутствуют. Соберите и разместите нативное ядро рядом с редактором.";
+                string details = string.IsNullOrWhiteSpace(_nativeEngineLoadError) ? "" : $" ({_nativeEngineLoadError})";
+                string message = $"Не удалось запустить preview: {NativeCoreLibraryName} или её зависимости отсутствуют. Соберите и разместите нативное ядро рядом с редактором.{details}";
                 if (_isPlayerMode)
                     ShowPlayerError(message);
                 else

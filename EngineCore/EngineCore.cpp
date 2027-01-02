@@ -1564,7 +1564,9 @@ EXPORT void InitEngine(int width, int height, const char *title, const char *bas
     RecreateWindow(false);
 
     // Подбираем плавный системный или встроенный шрифт (Windows: Segoe UI / Arial, Linux: DejaVu / Noto / Liberation).
-    const std::string base = basePath ? basePath : "";
+    std::string base = basePath ? basePath : "";
+    if (!base.empty() && base.back() != '/' && base.back() != '\\')
+        base.push_back('/');
     const std::vector<std::string> fontCandidates = {
 #ifdef _WIN32
         base + "segoeui.ttf",
@@ -1593,7 +1595,7 @@ EXPORT void InitEngine(int width, int height, const char *title, const char *bas
     if (!loadedFont) {
         std::cerr << "[C++ Engine] Error: Failed to load game font." << std::endl;
         g_font.reset();
-        SetLastError("Failed to load the game font from the package or Windows fallback fonts.");
+        SetLastError("Failed to load the game font from the package or system fallback fonts.");
     }
 }
 

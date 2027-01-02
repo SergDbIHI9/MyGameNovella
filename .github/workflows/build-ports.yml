@@ -7,6 +7,15 @@ on:
         description: 'GitHub Release tag to attach built port packages'
         required: true
         default: 'v0.9.4-test'
+      target:
+        description: 'Which ports to build (all, linux, android)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - linux
+          - android
 
 permissions:
   contents: write
@@ -14,7 +23,8 @@ permissions:
 jobs:
   build-linux:
     name: Linux x64 (Demo + Editor)
-    runs-on: ubuntu-latest
+    if: ${{ inputs.target == 'all' || inputs.target == 'linux' }}
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,29 +34,64 @@ jobs:
         with:
           dotnet-version: '9.0.x'
 
-      - name: Install Linux native dependencies for SFML 3.1 & Avalonia
+      - name: Build portable libEngineCore.so in Ubuntu 22.04 container (GLIBC <= 2.35, static SFML + deps)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential cmake ninja-build pkg-config \
-            libx11-dev libxrandr-dev libxcursor-dev libxi-dev \
-            libudev-dev libgl1-mesa-dev libfreetype-dev \
-            libharfbuzz-dev libbrotli-dev libpng-dev zlib1g-dev \
-            libopenal-dev libflac-dev libvorbis-dev libogg-dev \
-            fonts-dejavu-core
+          mkdir -p "$PWD/native-linux"
+          HOST_UID="$(id -u)"
+          HOST_GID="$(id -g)"
+          docker run --rm \
+            -v "$PWD:/work" \
+            -w /work \
+            -e HOST_UID="$HOST_UID" \
+            -e HOST_GID="$HOST_GID" \
+            ubuntu:22.04 bash -lc '
+              set -euo pipefail
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y \
+                build-essential git ninja-build pkg-config python3-pip \
+                libx11-dev libxrandr-dev libxcursor-dev libxi-dev \
+                libudev-dev libgl1-mesa-dev libasound2-dev \
+                fonts-dejavu-core
+              pip3 install --no-cache-dir "cmake>=3.28,<4.0"
+              cmake --version
+              sed -i "s/\r$//" scripts/build-enginecore.sh
+              chmod +x scripts/build-enginecore.sh
+              ENGINECORE_PORTABLE_LINUX=ON bash scripts/build-enginecore.sh Release /work/native-linux
+              chown -R "$HOST_UID:$HOST_GID" /work/native-linux /work/EngineCore/build
+            '
 
-      - name: Build libEngineCore.so (Release)
+      - name: Verify Linux portability (ldd, GLIBC <= 2.35, live dlopen on Ubuntu 24.04 host)
         run: |
-          sed -i 's/\r$//' scripts/build-enginecore.sh
-          chmod +x scripts/build-enginecore.sh
-          bash scripts/build-enginecore.sh Release "$PWD/native-linux"
-          ls -la "$PWD/native-linux"
-          if ! ls "$PWD/native-linux"/libsfml-*.so* >/dev/null 2>&1; then
-            echo "Checking SFML libs in build tree..."
-            find EngineCore/build/linux-Release -name 'libsfml-*.so*' -exec cp -a {} "$PWD/native-linux/" \;
-            ls -la "$PWD/native-linux"
+          set -euo pipefail
+          ls -lh "$PWD/native-linux"
+          LDD_OUT="$(ldd "$PWD/native-linux/libEngineCore.so")"
+          echo "$LDD_OUT"
+
+          if echo "$LDD_OUT" | grep -qE "not found|libFLAC|libvorbis|libogg|libharfbuzz|libfreetype|libstdc\+\+|libsfml"; then
+            echo "ERROR: libEngineCore.so has forbidden non-portable dynamic dependency!" >&2
+            exit 1
           fi
-          LD_LIBRARY_PATH="$PWD/native-linux" ldd "$PWD/native-linux/libEngineCore.so"
+
+          GLIBC_VERS="$(objdump -T "$PWD/native-linux/libEngineCore.so" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -uV)"
+          echo "GLIBC symbols:"
+          echo "$GLIBC_VERS"
+          MAX_GLIBC="$(echo "$GLIBC_VERS" | tail -n 1 | sed 's/GLIBC_//')"
+          echo "Max GLIBC required: $MAX_GLIBC"
+          python3 -c "
+          import sys
+          v = tuple(int(x) for x in '$MAX_GLIBC'.split('.'))
+          assert v <= (2, 35), f'GLIBC too new: {v}'
+          print('GLIBC CHECK PASSED:', v)
+          "
+
+          python3 -c "
+          import ctypes
+          lib = ctypes.CDLL('./native-linux/libEngineCore.so')
+          assert lib.InitEngine is not None
+          assert lib.RegisterChoiceCallback is not None
+          assert lib.StartPuzzle2D is not None
+          print('LIVE DLOPEN + SYMBOLS CHECK PASSED ON UBUNTU 24.04 HOST!')
+          "
 
       - name: Run unit tests (35/35)
         run: |
@@ -67,14 +112,9 @@ jobs:
           cp -r Assets "$DEMO_DIR/Content/Assets"
           cp docs/QA_CHECKLIST.md "$DEMO_DIR/QA_CHECKLIST.md"
 
-          cat > "$DEMO_DIR/Play_ShardsOfThePast.sh" << 'EOF'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-          export LD_LIBRARY_PATH="$DIR:${LD_LIBRARY_PATH:-}"
-          exec "$DIR/EnginePlayer" --play "$DIR/Content/ShardsOfThePast.novel" "$@"
-          EOF
+          printf '#!/usr/bin/env bash\nset -euo pipefail\nDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nexport LD_LIBRARY_PATH="$DIR:${LD_LIBRARY_PATH:-}"\nexec "$DIR/EnginePlayer" --play "$DIR/Content/ShardsOfThePast.novel" "$@"\n' > "$DEMO_DIR/Play_ShardsOfThePast.sh"
           chmod +x "$DEMO_DIR/Play_ShardsOfThePast.sh" "$DEMO_DIR/EnginePlayer"
+          head -n 1 "$DEMO_DIR/Play_ShardsOfThePast.sh"
 
           tar -C "$PWD/dist" -czf "$PWD/dist/ShardsOfThePast_Demo_Linux64.tar.gz" ShardsOfThePast_Demo_Linux64
           ls -lh "$PWD/dist/ShardsOfThePast_Demo_Linux64.tar.gz"
@@ -100,22 +140,8 @@ jobs:
           cp -r Assets "$ED_DIR/Content/Assets"
           cp -r docs "$ED_DIR/docs"
 
-          cat > "$ED_DIR/Open_Editor.sh" << 'EOF'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-          export LD_LIBRARY_PATH="$DIR/Editor:${LD_LIBRARY_PATH:-}"
-          cd "$DIR/Content"
-          exec "$DIR/Editor/EngineEditor" "$@"
-          EOF
-
-          cat > "$ED_DIR/Play_ShardsOfThePast.sh" << 'EOF'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-          export LD_LIBRARY_PATH="$DIR/Player:${LD_LIBRARY_PATH:-}"
-          exec "$DIR/Player/EnginePlayer" --play "$DIR/Content/ShardsOfThePast.novel" "$@"
-          EOF
+          printf '#!/usr/bin/env bash\nset -euo pipefail\nDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nexport LD_LIBRARY_PATH="$DIR/Editor:${LD_LIBRARY_PATH:-}"\ncd "$DIR/Content"\nexec "$DIR/Editor/EngineEditor" "$@"\n' > "$ED_DIR/Open_Editor.sh"
+          printf '#!/usr/bin/env bash\nset -euo pipefail\nDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nexport LD_LIBRARY_PATH="$DIR/Player:${LD_LIBRARY_PATH:-}"\nexec "$DIR/Player/EnginePlayer" --play "$DIR/Content/ShardsOfThePast.novel" "$@"\n' > "$ED_DIR/Play_ShardsOfThePast.sh"
 
           chmod +x "$ED_DIR/Open_Editor.sh" "$ED_DIR/Play_ShardsOfThePast.sh" \
             "$ED_DIR/Editor/EngineEditor" "$ED_DIR/Player/EnginePlayer"
@@ -143,6 +169,7 @@ jobs:
 
   build-android:
     name: Android Offline APK
+    if: ${{ inputs.target == 'all' || inputs.target == 'android' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

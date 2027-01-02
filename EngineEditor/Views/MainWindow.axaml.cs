@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using System.Collections.Generic;
@@ -101,6 +102,10 @@ namespace EngineEditor.Views
         private Thread? _engineThread;
         private readonly List<NotebookNoteSaveEntry> _notebookNotes = new();
         private readonly List<AchievementSaveEntry> _unlockedAchievements = new();
+        // Единое переиспользуемое окно диагностики в режиме плеера (не спамит десятками табличек и не блокирует выход).
+        private Window? _activeDiagnosticDialog;
+        private TextBlock? _activeDiagnosticText;
+        private readonly List<string> _diagnosticLines = new();
 
         /// <summary>Создаёт окно в обычном режиме визуального редактора.</summary>
         public MainWindow() : this(null)
@@ -2725,7 +2730,7 @@ namespace EngineEditor.Views
                     _engineThread = null;
                     while (_runtimeActions.TryDequeue(out _)) { }
                     if (_isPlayerMode && !runtimeFailed)
-                        Dispatcher.UIThread.Post(Close);
+                        Dispatcher.UIThread.Post(ShutdownPlayerApplication);
                 }
             });
 
@@ -2761,37 +2766,81 @@ namespace EngineEditor.Views
             }
         }
 
-        /// <summary>Выводит сообщение об ошибке в консоль редактора, а в режиме плеера показывает модальное окно ошибки.</summary>
+        /// <summary>Гарантированно закрывает окно диагностики и завершает процесс плеера без «зависших» окон.</summary>
+        private void ShutdownPlayerApplication()
+        {
+            _isEngineRunning = false;
+            if (_activeDiagnosticDialog is not null)
+            {
+                var dlg = _activeDiagnosticDialog;
+                _activeDiagnosticDialog = null;
+                _activeDiagnosticText = null;
+                dlg.Close();
+            }
+            Close();
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+                desktop.Shutdown();
+        }
+
+        /// <summary>Выводит сообщение об ошибке в консоль редактора, а в режиме плеера показывает единое окно ошибки (без спама).</summary>
         private void ShowRuntimeDiagnostic(string message)
         {
             SetProjectStatus(message, isError: true);
             if (!_isPlayerMode)
                 return;
 
-            var closeButton = new Button
+            // Не дублируем подряд одинаковые строки и ограничиваем список 8 последними ошибками.
+            if (!_diagnosticLines.Contains(message))
+                _diagnosticLines.Add(message);
+            while (_diagnosticLines.Count > 8)
+                _diagnosticLines.RemoveAt(0);
+
+            string combinedText = string.Join(Environment.NewLine + Environment.NewLine, _diagnosticLines);
+            if (_activeDiagnosticDialog is not null && _activeDiagnosticText is not null)
             {
-                Content = "Закрыть",
-                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right
+                _activeDiagnosticText.Text = combinedText;
+                _activeDiagnosticDialog.Activate();
+                return;
+            }
+
+            var textBlock = new TextBlock { Text = combinedText, TextWrapping = TextWrapping.Wrap };
+            var exitGameButton = new Button { Content = "Выйти из игры" };
+            var closeButton = new Button { Content = "Закрыть" };
+            var buttonsRow = new StackPanel
+            {
+                Orientation = Avalonia.Layout.Orientation.Horizontal,
+                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+                Spacing = 10,
+                Children = { exitGameButton, closeButton }
             };
             var dialog = new Window
             {
                 Title = "Ошибка игры",
-                Width = 520,
-                Height = 190,
-                CanResize = false,
+                Width = 560,
+                Height = 260,
+                CanResize = true,
                 WindowStartupLocation = WindowStartupLocation.CenterScreen,
-                Content = new StackPanel
+                Content = new DockPanel
                 {
                     Margin = new Thickness(20),
-                    Spacing = 18,
                     Children =
                     {
-                        new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
-                        closeButton
+                        buttonsRow,
+                        new ScrollViewer { Content = textBlock, Margin = new Thickness(0, 0, 0, 14) }
                     }
                 }
             };
+            DockPanel.SetDock(buttonsRow, Dock.Bottom);
+            _activeDiagnosticDialog = dialog;
+            _activeDiagnosticText = textBlock;
+            dialog.Closed += (_, _) =>
+            {
+                _activeDiagnosticDialog = null;
+                _activeDiagnosticText = null;
+                _diagnosticLines.Clear();
+            };
             closeButton.Click += (_, _) => dialog.Close();
+            exitGameButton.Click += (_, _) => ShutdownPlayerApplication();
             dialog.Show();
         }
 

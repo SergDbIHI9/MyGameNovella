@@ -1033,15 +1033,18 @@ inline void Render(sf::RenderWindow& window, const sf::Font* font, PuzzleState& 
         window.draw(bg);
     }
 
-    // --- Целочисленный масштаб карты ---
-    const float availW = W - 48.0f;
-    const float availH = H - 56.0f - 78.0f - 12.0f;
+    // --- Масштабирование HUD под 720p/1080p/1440p/4K и целочисленный масштаб пиксельной карты ---
+    const float ui = std::clamp(H / 720.0f, 0.85f, 2.5f);
+    const float topBarH = std::round(56.0f * ui);
+    const float botBarH = std::round(74.0f * ui);
+    const float availW = W - std::round(48.0f * ui);
+    const float availH = H - topBarH - botBarH - std::round(12.0f * ui);
     const float fit = std::min(availW / kNativeW, availH / kNativeH);
     const float sc = fit >= 1.0f ? std::floor(fit) : std::max(0.3f, fit);
     const float mapPxW = kNativeW * sc;
     const float mapPxH = kNativeH * sc;
     const float ox = std::round((W - mapPxW) * 0.5f);
-    const float oy = std::round(60.0f + (H - 60.0f - 80.0f - mapPxH) * 0.5f);
+    const float oy = std::round(topBarH + (H - topBarH - botBarH - mapPxH) * 0.5f);
 
     sf::RenderStates rs;
     rs.transform.translate({ox, oy});
@@ -1157,53 +1160,66 @@ inline void Render(sf::RenderWindow& window, const sf::Font* font, PuzzleState& 
         if (near >= 0) {
             const auto& o = s.objects[static_cast<std::size_t>(near)];
             const std::string label = "[E] " + o.name;
-            const float tw = TxtWidth(font, label, 15, true);
-            float bx = ox + (o.tileX * 16.0f + 8.0f) * sc - tw * 0.5f - 10.0f;
-            float by = oy + o.tileY * 16.0f * sc - 34.0f;
-            bx = std::clamp(bx, 4.0f, W - tw - 24.0f);
+            const unsigned promptSz = static_cast<unsigned>(std::round(15.0f * ui));
+            const float tw = TxtWidth(font, label, promptSz, true);
+            const float padX = std::round(10.0f * ui);
+            const float boxH = std::round(26.0f * ui);
+            float bx = ox + (o.tileX * 16.0f + 8.0f) * sc - tw * 0.5f - padX;
+            float by = oy + o.tileY * 16.0f * sc - std::round(34.0f * ui);
+            bx = std::clamp(bx, 4.0f, W - tw - padX * 2.0f - 4.0f);
             by = std::max(by, 4.0f);
-            DrawBox(window, bx, by, tw + 20.0f, 26.0f, sf::Color(14, 14, 24, 235), s.accentColor, 2.0f);
-            DrawTxt(window, font, label, bx + 10.0f, by + 3.0f, 15, sf::Color(240, 244, 252), true);
+            DrawBox(window, bx, by, tw + padX * 2.0f, boxH, sf::Color(14, 14, 24, 235), s.accentColor, 2.0f);
+            DrawTxt(window, font, label, bx + padX, by + std::round(3.0f * ui), promptSz, sf::Color(240, 244, 252), true);
         }
     }
 
     // --- HUD: заголовок и счётчики ---
-    DrawTxt(window, font, s.title, ox, 16.0f, 22, s.accentColor, true);
+    const unsigned titleSz = static_cast<unsigned>(std::round(22.0f * ui));
+    const unsigned cntSz = static_cast<unsigned>(std::round(16.0f * ui));
+    const unsigned hintSz = static_cast<unsigned>(std::round(15.0f * ui));
+    DrawTxt(window, font, s.title, ox, std::round(16.0f * ui), titleSz, s.accentColor, true);
     std::string counters = "Улики: " + std::to_string(s.requiredCollected) + " / " + std::to_string(s.requiredTotal);
     if (s.optionalTotal > 0) counters += "    Секреты: " + std::to_string(s.optionalCollected);
     if (s.mistakes > 0) counters += "    Ошибки: " + std::to_string(s.mistakes);
-    const float cw = TxtWidth(font, counters, 16, true);
-    DrawTxt(window, font, counters, ox + mapPxW - cw, 19.0f, 16, sf::Color(222, 228, 240), true);
+    const float cw = TxtWidth(font, counters, cntSz, true);
+    DrawTxt(window, font, counters, ox + mapPxW - cw, std::round(19.0f * ui), cntSz, sf::Color(222, 228, 240), true);
 
     // --- Нижняя подсказка управления ---
-    const float hintY = oy + mapPxH + 18.0f;
+    const float hintY = oy + mapPxH + std::round(18.0f * ui);
     DrawTxt(window, font, "WASD / стрелки — идти    •    E / Пробел — осмотреть    •    N — Блокнот    •    ESC — меню",
-            ox, hintY, 15, sf::Color(150, 158, 176));
+            ox, hintY, hintSz, sf::Color(150, 158, 176));
 
     // --- Окно осмотра ---
     if (s.dialogOpen) {
         const float dlgW = mapPxW;
-        const float dlgH = std::min(mapPxH * 0.58f, 190.0f);
+        const float dlgH = std::min(mapPxH * 0.58f, std::round(190.0f * ui));
         const float dx = ox;
-        const float dy = oy + mapPxH - dlgH - 10.0f;
+        const float dy = oy + mapPxH - dlgH - std::round(10.0f * ui);
+        const unsigned dlgTitleSz = static_cast<unsigned>(std::round(20.0f * ui));
+        const unsigned bodySize = static_cast<unsigned>(std::round(16.0f * ui));
+        const unsigned contSz = static_cast<unsigned>(std::round(14.0f * ui));
+        const float lineStep = std::round(22.0f * ui);
         DrawBox(window, dx + 6, dy, dlgW - 12, dlgH, sf::Color(12, 12, 22, 242), s.accentColor, 2.0f);
-        DrawTxt(window, font, s.dialogTitle, dx + 24.0f, dy + 12.0f, 20, s.accentColor, true);
-        const unsigned bodySize = 16;
-        const float wrapW = dlgW - 60.0f;
+        DrawTxt(window, font, s.dialogTitle, dx + std::round(24.0f * ui), dy + std::round(12.0f * ui), dlgTitleSz, s.accentColor, true);
+        const float wrapW = dlgW - std::round(60.0f * ui);
         if (s.wrapSource != s.dialogBody || std::abs(s.wrapWidth - wrapW) > 0.5f || s.wrapSize != bodySize) {
             s.wrapCache = WrapLines(font, s.dialogBody, bodySize, wrapW);
             s.wrapSource = s.dialogBody;
             s.wrapWidth = wrapW;
             s.wrapSize = bodySize;
         }
-        float ly = dy + 46.0f;
+        float ly = dy + std::round(46.0f * ui);
         for (const auto& l : s.wrapCache) {
-            if (ly + 22.0f > dy + dlgH - 26.0f) break;
-            DrawTxt(window, font, l, dx + 24.0f, ly, bodySize, sf::Color(232, 236, 246));
-            ly += 22.0f;
+            if (ly + lineStep > dy + dlgH - std::round(26.0f * ui)) break;
+            DrawTxt(window, font, l, dx + std::round(24.0f * ui), ly, bodySize, sf::Color(232, 236, 246));
+            ly += lineStep;
         }
         const bool blink = std::fmod(s.clock, 1.0f) < 0.6f;
-        if (blink) DrawTxt(window, font, "[E] продолжить", dx + dlgW - 160.0f, dy + dlgH - 28.0f, 14, s.accentColor, true);
+        if (blink) {
+            const std::string contLabel = "[E] продолжить";
+            const float contW = TxtWidth(font, contLabel, contSz, true);
+            DrawTxt(window, font, contLabel, dx + dlgW - contW - std::round(24.0f * ui), dy + dlgH - std::round(28.0f * ui), contSz, s.accentColor, true);
+        }
     }
 }
 

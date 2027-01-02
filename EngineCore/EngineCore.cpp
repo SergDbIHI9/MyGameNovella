@@ -3,6 +3,7 @@
 #include <SFML/Window/Event.hpp>
 #include <array>
 #include <cctype>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -14,7 +15,43 @@
 #include <optional>
 #include <random>
 #include <stdexcept>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#ifdef near
+#undef near
+#endif
+#ifdef far
+#undef far
+#endif
+#ifdef PlaySound
+#undef PlaySound
+#endif
+#endif
 #include "Puzzle2D.hpp"
+
+// Преобразует UTF-8 строку из C# (LPUTF8Str) в std::filesystem::path через UTF-16 на Windows.
+// Без этого std::filesystem::path(std::string) на Windows трактует байты как CP1251/ANSI,
+// из-за чего пути с кириллицей (например, «D:\Новела на тест\...») не открываются.
+static std::filesystem::path PathFromUtf8(const std::string &utf8)
+{
+#ifdef _WIN32
+    if (utf8.empty())
+        return {};
+    const int wideLen = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (wideLen > 0) {
+        std::wstring wide(static_cast<std::size_t>(wideLen), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), wideLen);
+        return std::filesystem::path(std::move(wide));
+    }
+#endif
+    return std::filesystem::path(utf8);
+}
 
 #define EXPORT extern "C" __declspec(dllexport)
 
@@ -63,6 +100,10 @@ struct MenuParticle
 static sf::RenderWindow *g_window = nullptr;
 static sf::View g_uiView;
 static sf::Vector2u g_uiViewSize{};
+// Масштаб физического кадрового буфера относительно базовой высоты 720p (1.5 для 1080p, 2.0 для 1440p, 3.0 для 4K).
+static float g_fbScale = 1.0f;
+static float g_logicalWidth = 1280.0f;
+static constexpr float LOGICAL_HEIGHT = 720.0f;
 static unsigned int g_windowedWidth = 1280;
 static unsigned int g_windowedHeight = 720;
 static bool g_isFullscreen = false;
@@ -197,7 +238,7 @@ struct SoundInstance
 
     explicit SoundInstance(const std::string &path) : sound(buffer)
     {
-        if (!buffer.loadFromFile(path))
+        if (!buffer.loadFromFile(PathFromUtf8(path)))
             throw std::runtime_error("Failed to load sound effect: " + path);
     }
 };
@@ -283,9 +324,117 @@ static void InitMenuParticles()
     }
 }
 
-// Создаёт или пересоздаёт окно SFML в оконном (HD) или полноэкранном режиме с MSAA 4x и лимитом 60 FPS.
+// Границы активного монитора (полные и рабочая область без панели задач) для безрамочного фуллскрина.
+struct MonitorBounds
+{
+    int left = 0;
+    int top = 0;
+    unsigned int width = 1280;
+    unsigned int height = 720;
+    int workLeft = 0;
+    int workTop = 0;
+    unsigned int workWidth = 1280;
+    unsigned int workHeight = 720;
+};
+
+static MonitorBounds GetCurrentMonitorBounds()
+{
+    MonitorBounds b{};
+    const auto desktop = sf::VideoMode::getDesktopMode();
+    b.width = b.workWidth = std::max(640u, desktop.size.x);
+    b.height = b.workHeight = std::max(400u, desktop.size.y);
+#ifdef _WIN32
+    HMONITOR hMon = nullptr;
+    if (g_window && g_window->isOpen()) {
+        hMon = MonitorFromWindow(static_cast<HWND>(g_window->getNativeHandle()), MONITOR_DEFAULTTONEAREST);
+    }
+    if (!hMon) {
+        hMon = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    }
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (hMon && GetMonitorInfoW(hMon, &mi)) {
+        b.left = mi.rcMonitor.left;
+        b.top = mi.rcMonitor.top;
+        b.width = static_cast<unsigned int>(std::max<long>(640, mi.rcMonitor.right - mi.rcMonitor.left));
+        b.height = static_cast<unsigned int>(std::max<long>(400, mi.rcMonitor.bottom - mi.rcMonitor.top));
+        b.workLeft = mi.rcWork.left;
+        b.workTop = mi.rcWork.top;
+        b.workWidth = static_cast<unsigned int>(std::max<long>(640, mi.rcWork.right - mi.rcWork.left));
+        b.workHeight = static_cast<unsigned int>(std::max<long>(400, mi.rcWork.bottom - mi.rcWork.top));
+    }
+#endif
+    return b;
+}
+
+// Доступные пресеты оконных разрешений (поддерживаются от 1280x720 и 1366x768 до 2560x1440 / 4K).
+static std::vector<std::pair<unsigned int, unsigned int>> GetAvailableWindowResolutions()
+{
+    static constexpr std::array<std::pair<unsigned int, unsigned int>, 6> kPresets = {{
+        {1280u, 720u},
+        {1366u, 768u},
+        {1600u, 900u},
+        {1920u, 1080u},
+        {2560u, 1440u},
+        {3840u, 2160u}
+    }};
+    const MonitorBounds mon = GetCurrentMonitorBounds();
+    std::vector<std::pair<unsigned int, unsigned int>> result;
+    for (const auto &res : kPresets) {
+        if (res.first <= mon.width && res.second <= mon.height)
+            result.push_back(res);
+    }
+    if (result.empty())
+        result.push_back({std::min(1280u, mon.workWidth), std::min(720u, mon.workHeight)});
+    return result;
+}
+
+// Синхронизирует логический вид (высота всегда 720, ширина пропорциональна соотношению сторон монитора)
+// и коэффициент g_fbScale для чёткого рендера шрифтов в нативном DPI на 720p/1080p/1440p/4K.
+static void UpdateLogicalViewFromWindow()
+{
+    if (!g_window || !g_window->isOpen())
+        return;
+    const sf::Vector2u sz = g_window->getSize();
+    if (sz.x == 0 || sz.y == 0)
+        return;
+    g_fbScale = std::clamp(static_cast<float>(sz.y) / LOGICAL_HEIGHT, 0.5f, 4.0f);
+    const float aspect = static_cast<float>(sz.x) / static_cast<float>(sz.y);
+    g_logicalWidth = std::max(960.0f, LOGICAL_HEIGHT * aspect);
+    g_uiView.setSize({g_logicalWidth, LOGICAL_HEIGHT});
+    g_uiView.setCenter({g_logicalWidth * 0.5f, LOGICAL_HEIGHT * 0.5f});
+    g_uiViewSize = sz;
+    g_dialogueWrapDirty = true;
+    g_choicesLayoutDirty = true;
+}
+
+// Преобразует физические координаты мыши окна в логические координаты g_uiView (исключает смещение кликов в фуллскрине).
+static sf::Vector2f MapMouseToUi(sf::Vector2i pixelPos)
+{
+    if (!g_window || !g_window->isOpen())
+        return {0.0f, 0.0f};
+    return g_window->mapPixelToCoords(pixelPos, g_uiView);
+}
+
+// Создаёт sf::Text, растеризованный в физическом разрешении экрана (1080p/1440p/4K) с обратным масштабом
+// в логическую сетку 720p — текст остаётся идеально резким без «мыла» при любом разрешении.
+static sf::Text MakeCrispText(const sf::Font &font, const sf::String &str, unsigned int logicalSize, bool bold = false)
+{
+    const float scale = std::clamp(g_fbScale, 0.5f, 4.0f);
+    const unsigned int physSize = std::clamp(
+        static_cast<unsigned int>(std::round(static_cast<float>(logicalSize) * scale)), 8u, 160u);
+    sf::Text text(font, str, physSize);
+    if (bold)
+        text.setStyle(sf::Text::Bold);
+    text.setScale({1.0f / scale, 1.0f / scale});
+    return text;
+}
+
+// Создаёт или пересоздаёт окно SFML: безрамочный фуллскрин на всю площадь монитора (без багов Alt+Tab/DPI)
+// либо центрированное окно выбранного разрешения с MSAA 4x и лимитом 60 FPS.
 static void RecreateWindow(bool fullscreen)
 {
+    const MonitorBounds mon = GetCurrentMonitorBounds();
     g_isFullscreen = fullscreen;
     sf::ContextSettings ctx;
     ctx.antiAliasingLevel = 4;
@@ -295,14 +444,29 @@ static void RecreateWindow(bool fullscreen)
         g_window = new sf::RenderWindow();
 
     if (fullscreen) {
-        g_window->create(sf::VideoMode::getDesktopMode(), title, sf::State::Fullscreen, ctx);
-    } else {
+        // Безрамочный полноэкранный режим (Borderless Fullscreen) идеально работает на 1366x768, 1920x1080, 2560x1440 и 4K.
         g_window->create(
-            sf::VideoMode({std::max(640u, g_windowedWidth), std::max(400u, g_windowedHeight)}),
+            sf::VideoMode({mon.width, mon.height}),
+            title,
+            sf::Style::None,
+            sf::State::Windowed,
+            ctx);
+        if (g_window->isOpen())
+            g_window->setPosition({mon.left, mon.top});
+    } else {
+        const unsigned int targetW = std::min(std::max(640u, g_windowedWidth), mon.width);
+        const unsigned int targetH = std::min(std::max(400u, g_windowedHeight), mon.height);
+        g_window->create(
+            sf::VideoMode({targetW, targetH}),
             title,
             sf::Style::Default,
             sf::State::Windowed,
             ctx);
+        if (g_window->isOpen()) {
+            const int posX = mon.workLeft + static_cast<int>(mon.workWidth > targetW ? (mon.workWidth - targetW) / 2u : 0u);
+            const int posY = mon.workTop + static_cast<int>(mon.workHeight > targetH ? (mon.workHeight - targetH) / 2u : 0u);
+            g_window->setPosition({posX, posY});
+        }
     }
 
     g_window->setVisible(true);
@@ -311,15 +475,10 @@ static void RecreateWindow(bool fullscreen)
         return;
     }
 
-    // Never combine setVerticalSyncEnabled(true) with setFramerateLimit(60) in SFML;
-    // using framerate limit alone gives smooth, consistent 60 FPS without stuttering.
     g_window->setVerticalSyncEnabled(false);
     g_window->setFramerateLimit(60);
     g_activeMsaaLevel = g_window->getSettings().antiAliasingLevel;
-    g_uiView = g_window->getDefaultView();
-    g_uiViewSize = g_window->getSize();
-    g_dialogueWrapDirty = true;
-    g_choicesLayoutDirty = true;
+    UpdateLogicalViewFromWindow();
 }
 
 // Вычисляет центрированную область модальной панели слотов сохранения/загрузки.
@@ -346,7 +505,7 @@ static UiRect GetSaveSlotBounds(const UiRect &panel, std::size_t slotIndex)
 static UiRect GetSettingsPanelBounds(float width, float height)
 {
     const float panelWidth = std::min(740.0f, width - 56.0f);
-    const float panelHeight = std::min(580.0f, height - 56.0f);
+    const float panelHeight = std::min(620.0f, height - 44.0f);
     return {std::round((width - panelWidth) * 0.5f),
             std::round((height - panelHeight) * 0.5f),
             panelWidth, panelHeight};
@@ -358,15 +517,16 @@ static UiRect GetSettingsSliderTrack(const UiRect &panel, int index)
     const float left = panel.left + 260.0f;
     const float rightPadding = 110.0f;
     const float trackWidth = std::max(140.0f, panel.width - 260.0f - rightPadding);
-    const float top = panel.top + 186.0f + static_cast<float>(index) * 64.0f;
+    const float top = panel.top + 228.0f + static_cast<float>(index) * 54.0f;
     return {std::round(left), std::round(top), std::round(trackWidth), 8.0f};
 }
 
-// Измеряет ширину Unicode-строки в пикселях для указанного шрифта и кегля.
+// Измеряет ширину Unicode-строки в логических пикселях с учётом нативного DPI-масштаба g_fbScale.
 static float MeasureText(const sf::Font &font, const sf::String &string, unsigned int size)
 {
-    sf::Text text(font, string, size);
-    return text.getLocalBounds().size.x;
+    const float scale = std::clamp(g_fbScale, 0.5f, 4.0f);
+    sf::Text text = MakeCrispText(font, string, size, false);
+    return text.getLocalBounds().size.x / scale;
 }
 
 // Разбивает длинную Unicode-строку по словам (и по символам для сверхдлинных слов)
@@ -512,7 +672,7 @@ static void DrawHorizontalGradient(sf::RenderWindow &window, const UiRect &bound
     window.draw(quad);
 }
 
-// Выводит UTF-8 строку с округлением координат до целых пикселей (исключает «мыльный» текст).
+// Выводит UTF-8 строку в нативном DPI с округлением координат (исключает «мыльный» текст).
 static void DrawLabel(sf::RenderWindow &window, const std::string &label,
                       float x, float y, unsigned int size, sf::Color color,
                       bool bold = false)
@@ -520,9 +680,7 @@ static void DrawLabel(sf::RenderWindow &window, const std::string &label,
     if (!g_font)
         return;
 
-    sf::Text text(*g_font, sf::String::fromUtf8(label.begin(), label.end()), size);
-    if (bold)
-        text.setStyle(sf::Text::Bold);
+    sf::Text text = MakeCrispText(*g_font, sf::String::fromUtf8(label.begin(), label.end()), size, bold);
     text.setPosition({std::round(x), std::round(y)});
     text.setFillColor(color);
     window.draw(text);
@@ -607,13 +765,16 @@ static void DrawButton(sf::RenderWindow &window, const UiRect &bounds,
     DrawStyledPanel(window, bounds, 10.0f, fill, outline, hovered || active ? 2.0f : 1.5f, 3.0f);
 
     if (!label.empty() && g_font) {
+        const float scale = std::clamp(g_fbScale, 0.5f, 4.0f);
         const sf::String text = sf::String::fromUtf8(label.begin(), label.end());
-        sf::Text sfText(*g_font, text, fontSize);
-        if (active || hovered)
-            sfText.setStyle(sf::Text::Bold);
+        sf::Text sfText = MakeCrispText(*g_font, text, fontSize, active || hovered);
         const sf::FloatRect localBounds = sfText.getLocalBounds();
-        const float textX = bounds.left + (bounds.width - localBounds.size.x) * 0.5f - localBounds.position.x;
-        const float textY = bounds.top + (bounds.height - localBounds.size.y) * 0.5f - localBounds.position.y;
+        const float textW = localBounds.size.x / scale;
+        const float textH = localBounds.size.y / scale;
+        const float posOx = localBounds.position.x / scale;
+        const float posOy = localBounds.position.y / scale;
+        const float textX = bounds.left + (bounds.width - textW) * 0.5f - posOx;
+        const float textY = bounds.top + (bounds.height - textH) * 0.5f - posOy;
         const sf::Color textColor = active
             ? sf::Color::White
             : hovered ? sf::Color(255, 236, 240)
@@ -973,12 +1134,15 @@ static void UpdateVFX(float dt)
     }
 }
 
-// Отрисовывает основного и (при наличии) второго персонажа с анимацией появления и затемнением неактивного.
-static void RenderCharacter(sf::RenderWindow &window, float targetX, float targetY)
+// Отрисовывает основного и (при наличии) второго персонажа с центрированием 16:9-сцены
+// (чтобы на 1920x1080, 2560x1440, 4K, 16:10 и 21:9 персонажи никогда не улетали в угол).
+static void RenderCharacter(sf::RenderWindow &window, float targetX, float targetY, float logicalWidth)
 {
+    const float stageOffsetX = (logicalWidth - 1280.0f) * 0.5f;
+
     // Сначала рисуем второго (фонового) персонажа, чтобы активный говорящий всегда был чуть впереди.
     if (g_hasCharacter2 && g_char2Sprite) {
-        g_char2Sprite->setPosition({std::round(g_targetChar2X), std::round(g_targetChar2Y)});
+        g_char2Sprite->setPosition({std::round(g_targetChar2X + stageOffsetX), std::round(g_targetChar2Y)});
         g_char2Sprite->setColor(g_char2Dimmed ? sf::Color(158, 162, 178, 255) : sf::Color::White);
         window.draw(*g_char2Sprite);
     }
@@ -990,7 +1154,7 @@ static void RenderCharacter(sf::RenderWindow &window, float targetX, float targe
     // Квадратичный ease-out делает появление персонажа плавным без резкого рывка в конце.
     const float eased = 1.0f - (1.0f - progress) * (1.0f - progress);
 
-    float currentX = targetX;
+    float currentX = targetX + stageOffsetX;
     float currentY = targetY;
     std::uint8_t alpha = 255;
 
@@ -1291,19 +1455,34 @@ static void RenderSettingsScreen(sf::RenderWindow &window, float width, float he
                     sf::Color(255, 255, 255, 28),
                     1.0f, 0.0f);
 
-    DrawShadowedLabel(window, "НАСТРОЙКИ", panel.left + 32.0f, panel.top + 26.0f, 26,
+    DrawShadowedLabel(window, "НАСТРОЙКИ", panel.left + 32.0f, panel.top + 22.0f, 26,
                       sf::Color(246, 247, 250), sf::Color(0, 0, 0, 180), 1.5f, true);
-    DrawLabel(window, "Изменения применяются мгновенно  |  ESC — назад",
-              panel.left + 32.0f, panel.top + 62.0f, 13, sf::Color(152, 158, 172));
+    DrawLabel(window, "F11 / Alt+Enter — полный экран  |  ESC — назад",
+              panel.left + 32.0f, panel.top + 56.0f, 13, sf::Color(152, 158, 172));
 
-    // Display mode buttons
+    // Кнопки режима экрана: Оконный / Полный экран (без рамок)
     const float labelLeft = panel.left + 32.0f;
-    const float modeY = panel.top + 114.0f;
+    const float modeY = panel.top + 98.0f;
     DrawLabel(window, "Режим экрана", labelLeft, modeY + 9.0f, 16, sf::Color(228, 232, 240));
-    const UiRect windowedBtn{panel.left + 260.0f, modeY, 176.0f, 40.0f};
-    const UiRect fullscreenBtn{panel.left + 448.0f, modeY, 176.0f, 40.0f};
-    DrawButton(window, windowedBtn, "Оконный (HD)", windowedBtn.contains(mouseX, mouseY), !g_isFullscreen, accentColor, 13);
+    const UiRect windowedBtn{panel.left + 260.0f, modeY, 176.0f, 38.0f};
+    const UiRect fullscreenBtn{panel.left + 448.0f, modeY, 176.0f, 38.0f};
+    DrawButton(window, windowedBtn, "Оконный", windowedBtn.contains(mouseX, mouseY), !g_isFullscreen, accentColor, 13);
     DrawButton(window, fullscreenBtn, "Полный экран", fullscreenBtn.contains(mouseX, mouseY), g_isFullscreen, accentColor, 13);
+
+    // Выбор разрешения окна (1280x720, 1366x768, 1600x900, 1920x1080, 2560x1440, 4K)
+    const float resY = panel.top + 148.0f;
+    DrawLabel(window, "Разрешение", labelLeft, resY + 9.0f, 16, sf::Color(228, 232, 240));
+    const UiRect resPrevBtn{panel.left + 260.0f, resY, 44.0f, 38.0f};
+    const UiRect resBox{panel.left + 312.0f, resY, 260.0f, 38.0f};
+    const UiRect resNextBtn{panel.left + 580.0f, resY, 44.0f, 38.0f};
+    const sf::Vector2u curWinSz = g_window ? g_window->getSize() : sf::Vector2u{g_windowedWidth, g_windowedHeight};
+    const std::string resLabel = g_isFullscreen
+        ? ("Нативное (" + std::to_string(curWinSz.x) + "×" + std::to_string(curWinSz.y) + ")")
+        : (std::to_string(curWinSz.x) + " × " + std::to_string(curWinSz.y));
+    DrawButton(window, resPrevBtn, "<", resPrevBtn.contains(mouseX, mouseY), false, accentColor, 15);
+    DrawStyledPanel(window, resBox, 10.0f, sf::Color(16, 18, 25, 235), sf::Color(86, 92, 108, 180), 1.4f, 0.0f);
+    DrawButton(window, resBox, resLabel, false, false, accentColor, 14);
+    DrawButton(window, resNextBtn, ">", resNextBtn.contains(mouseX, mouseY), false, accentColor, 15);
 
     // 4 Sliders
     const float musicNorm = g_musicVolume / 100.0f;
@@ -1339,7 +1518,7 @@ static void RenderSettingsScreen(sf::RenderWindow &window, float width, float he
     }
 
     // Live typography preview box
-    const UiRect previewBox{panel.left + 32.0f, panel.top + 432.0f, panel.width - 64.0f, 66.0f};
+    const UiRect previewBox{panel.left + 32.0f, panel.top + 456.0f, panel.width - 64.0f, 64.0f};
     DrawStyledPanel(window, previewBox, 10.0f,
                     sf::Color(14, 15, 20, 235),
                     sf::Color(76, 80, 94, 175),
@@ -1350,10 +1529,11 @@ static void RenderSettingsScreen(sf::RenderWindow &window, float width, float he
               static_cast<unsigned int>(std::clamp(g_fontSize, 14, 24)),
               sf::Color(236, 238, 244));
 
-    // Bottom buttons: Reset & Back + MSAA badge
-    std::string qualityText = g_activeMsaaLevel > 0
-        ? "Сглаживание: MSAA " + std::to_string(g_activeMsaaLevel) + "x + Mipmaps"
-        : "Сглаживание: Mipmaps + Smooth";
+    // Bottom buttons: Reset & Back + MSAA/Resolution badge
+    std::string qualityText = std::to_string(curWinSz.x) + "×" + std::to_string(curWinSz.y) +
+        (g_activeMsaaLevel > 0
+            ? "  •  MSAA " + std::to_string(g_activeMsaaLevel) + "x + Mipmaps"
+            : "  •  Mipmaps + Smooth");
     DrawLabel(window, qualityText, panel.left + 32.0f, panel.top + panel.height - 46.0f, 12,
               sf::Color(142, 148, 162));
 
@@ -1391,7 +1571,7 @@ EXPORT void InitEngine(int width, int height, const char *title, const char *bas
     g_font.emplace();
     bool loadedFont = false;
     for (const auto &candidate : fontCandidates) {
-        if (g_font->openFromFile(candidate)) {
+        if (g_font->openFromFile(PathFromUtf8(candidate))) {
             g_font->setSmooth(true);
             loadedFont = true;
             break;
@@ -1438,7 +1618,7 @@ EXPORT void UpdateScene(const char *bgPath, const char *text, const char *charNa
         g_currentBgPath = newBgPath;
         if (!newBgPath.empty()) {
             g_bgTexture.emplace();
-            if (g_bgTexture->loadFromFile(newBgPath)) {
+            if (g_bgTexture->loadFromFile(PathFromUtf8(newBgPath))) {
                 g_bgTexture->setSmooth(true);
                 (void)g_bgTexture->generateMipmap();
                 g_bgSprite.emplace(*g_bgTexture);
@@ -1466,7 +1646,7 @@ EXPORT void UpdateScene(const char *bgPath, const char *text, const char *charNa
 
     if (charSpritePath && charSpritePath[0] != '\0') {
         g_charTexture.emplace();
-        if (g_charTexture->loadFromFile(charSpritePath)) {
+        if (g_charTexture->loadFromFile(PathFromUtf8(charSpritePath))) {
             g_charTexture->setSmooth(true);
             (void)g_charTexture->generateMipmap();
             g_charSprite.emplace(*g_charTexture);
@@ -1507,7 +1687,7 @@ EXPORT void SetSecondaryCharacter(const char *spritePath, float x, float y,
     }
 
     g_char2Texture.emplace();
-    if (g_char2Texture->loadFromFile(newPath)) {
+    if (g_char2Texture->loadFromFile(PathFromUtf8(newPath))) {
         g_char2Texture->setSmooth(true);
         (void)g_char2Texture->generateMipmap();
         g_char2Sprite.emplace(*g_char2Texture);
@@ -1912,7 +2092,7 @@ EXPORT void PlayMusic(const char *trackName)
             g_music = std::make_unique<sf::Music>();
         g_music->stop();
 
-        if (g_music->openFromFile(trackName)) {
+        if (g_music->openFromFile(PathFromUtf8(trackName))) {
             g_music->setLooping(true);
             g_music->setVolume(g_musicVolume);
             g_music->play();
@@ -2030,15 +2210,11 @@ EXPORT bool TickEngine(float deltaTime)
     const sf::Vector2u windowSize = g_window->getSize();
     if (windowSize.x == 0 || windowSize.y == 0)
         return true;
-    const float width = static_cast<float>(windowSize.x);
-    const float height = static_cast<float>(windowSize.y);
     if (windowSize.x != g_uiViewSize.x || windowSize.y != g_uiViewSize.y) {
-        g_uiView.setSize({width, height});
-        g_uiView.setCenter({width * 0.5f, height * 0.5f});
-        g_uiViewSize = windowSize;
-        g_dialogueWrapDirty = true;
-        g_choicesLayoutDirty = true;
+        UpdateLogicalViewFromWindow();
     }
+    const float width = g_logicalWidth;
+    const float height = LOGICAL_HEIGHT;
 
     const bool dialogueHidden = (g_uiState & UI_HIDE_DIALOGUE) != 0;
     const bool historyOpen = (g_uiState & UI_HISTORY_OPEN) != 0;
@@ -2056,6 +2232,14 @@ EXPORT bool TickEngine(float deltaTime)
         }
 
         if (const auto *keyEvent = event->getIf<sf::Event::KeyPressed>()) {
+            // F11 или Alt+Enter переключают безрамочный полный экран на любом экране игры.
+            if (keyEvent->code == sf::Keyboard::Key::F11 ||
+                (keyEvent->code == sf::Keyboard::Key::Enter && keyEvent->alt)) {
+                g_draggingSlider = -1;
+                RecreateWindow(!g_isFullscreen);
+                break;
+            }
+
             if (g_screenMode == ScreenMode::Settings) {
                 if (keyEvent->code == sf::Keyboard::Key::Escape) {
                     g_draggingSlider = -1;
@@ -2147,8 +2331,9 @@ EXPORT bool TickEngine(float deltaTime)
 
         if (const auto *mouseMove = event->getIf<sf::Event::MouseMoved>()) {
             if (g_screenMode == ScreenMode::Settings && g_draggingSlider >= 0) {
+                const sf::Vector2f uiPos = MapMouseToUi(mouseMove->position);
                 const UiRect panel = GetSettingsPanelBounds(width, height);
-                ApplySliderValue(g_draggingSlider, static_cast<float>(mouseMove->position.x), panel);
+                ApplySliderValue(g_draggingSlider, uiPos.x, panel);
             }
         }
 
@@ -2161,8 +2346,9 @@ EXPORT bool TickEngine(float deltaTime)
             if (mouseEvent->button != sf::Mouse::Button::Left)
                 continue;
 
-            const float mouseX = static_cast<float>(mouseEvent->position.x);
-            const float mouseY = static_cast<float>(mouseEvent->position.y);
+            const sf::Vector2f uiClick = MapMouseToUi(mouseEvent->position);
+            const float mouseX = uiClick.x;
+            const float mouseY = uiClick.y;
 
             // Save/Load overlay works both from Playing and MainMenu
             if (g_saveMenuMode != 0) {
@@ -2190,9 +2376,12 @@ EXPORT bool TickEngine(float deltaTime)
             // Settings Screen input
             if (g_screenMode == ScreenMode::Settings) {
                 const UiRect panel = GetSettingsPanelBounds(width, height);
-                const float modeY = panel.top + 114.0f;
-                const UiRect windowedBtn{panel.left + 260.0f, modeY, 176.0f, 40.0f};
-                const UiRect fullscreenBtn{panel.left + 448.0f, modeY, 176.0f, 40.0f};
+                const float modeY = panel.top + 98.0f;
+                const float resY = panel.top + 148.0f;
+                const UiRect windowedBtn{panel.left + 260.0f, modeY, 176.0f, 38.0f};
+                const UiRect fullscreenBtn{panel.left + 448.0f, modeY, 176.0f, 38.0f};
+                const UiRect resPrevBtn{panel.left + 260.0f, resY, 44.0f, 38.0f};
+                const UiRect resNextBtn{panel.left + 580.0f, resY, 44.0f, 38.0f};
                 const UiRect resetBtn{panel.left + panel.width - 284.0f, panel.top + panel.height - 58.0f, 124.0f, 40.0f};
                 const UiRect backBtn{panel.left + panel.width - 148.0f, panel.top + panel.height - 58.0f, 116.0f, 40.0f};
 
@@ -2202,12 +2391,36 @@ EXPORT bool TickEngine(float deltaTime)
                     continue;
                 }
                 if (windowedBtn.contains(mouseX, mouseY)) {
-                    if (g_isFullscreen) RecreateWindow(false);
+                    if (g_isFullscreen) {
+                        RecreateWindow(false);
+                        break;
+                    }
                     continue;
                 }
                 if (fullscreenBtn.contains(mouseX, mouseY)) {
-                    if (!g_isFullscreen) RecreateWindow(true);
+                    if (!g_isFullscreen) {
+                        RecreateWindow(true);
+                        break;
+                    }
                     continue;
+                }
+                if (resPrevBtn.contains(mouseX, mouseY) || resNextBtn.contains(mouseX, mouseY)) {
+                    const auto presets = GetAvailableWindowResolutions();
+                    std::size_t idx = 0;
+                    for (std::size_t i = 0; i < presets.size(); ++i) {
+                        if (presets[i].first == g_windowedWidth && presets[i].second == g_windowedHeight) {
+                            idx = i;
+                            break;
+                        }
+                    }
+                    if (resNextBtn.contains(mouseX, mouseY))
+                        idx = (idx + 1) % presets.size();
+                    else
+                        idx = (idx + presets.size() - 1) % presets.size();
+                    g_windowedWidth = presets[idx].first;
+                    g_windowedHeight = presets[idx].second;
+                    RecreateWindow(false);
+                    break;
                 }
                 if (resetBtn.contains(mouseX, mouseY)) {
                     SetMusicVolume(100.0f);
@@ -2400,9 +2613,9 @@ EXPORT bool TickEngine(float deltaTime)
         g_skipAdvanceTimer = 0.0f;
     }
 
-    const sf::Vector2i mousePosition = sf::Mouse::getPosition(*g_window);
-    const float mouseX = static_cast<float>(mousePosition.x);
-    const float mouseY = static_cast<float>(mousePosition.y);
+    const sf::Vector2f mouseUi = MapMouseToUi(sf::Mouse::getPosition(*g_window));
+    const float mouseX = mouseUi.x;
+    const float mouseY = mouseUi.y;
 
     const sf::Color themeWindowBase = g_customWindowBgColor.value_or(sf::Color(20, 22, 27, 238));
     const sf::Color themeAccent = g_customWindowAccentColor.value_or(sf::Color(204, 42, 62, 245));
@@ -2420,8 +2633,13 @@ EXPORT bool TickEngine(float deltaTime)
     } else if (g_screenMode == ScreenMode::Settings) {
         RenderSettingsScreen(*g_window, width, height, mouseX, mouseY, g_menuAccentColor.value_or(themeAccent));
     } else if (g_screenMode == ScreenMode::Puzzle2D) {
-        // Отрисовка 2D пиксельной комнаты исследования/головоломки.
-        Puzzle2D::Render(*g_window, g_font ? &(*g_font) : nullptr, g_puzzleState, width, height);
+        // Отрисовка 2D пиксельной комнаты в физических пикселях окна для идеального целочисленного масштаба.
+        const sf::Vector2u curSz = g_window->getSize();
+        const float physW = static_cast<float>(curSz.x);
+        const float physH = static_cast<float>(curSz.y);
+        g_window->setView(sf::View(sf::FloatRect({0.0f, 0.0f}, {physW, physH})));
+        Puzzle2D::Render(*g_window, g_font ? &(*g_font) : nullptr, g_puzzleState, physW, physH);
+        g_window->setView(g_uiView);
     } else {
         // Playing scene with shake view
         sf::View activeView = g_uiView;
@@ -2435,7 +2653,7 @@ EXPORT bool TickEngine(float deltaTime)
         g_window->setView(activeView);
 
         DrawBackgroundCover(*g_window, width, height);
-        RenderCharacter(*g_window, g_targetCharX, g_targetCharY);
+        RenderCharacter(*g_window, g_targetCharX, g_targetCharY, width);
         RenderWeather(*g_window, width, height);
 
         // Keep interface geometry stable while scene shakes
@@ -2537,12 +2755,12 @@ EXPORT bool TickEngine(float deltaTime)
                         remaining = (remaining > lineLen) ? (remaining - lineLen - 1) : 0;
 
                     const float lineY = std::round(textTop + static_cast<float>(i) * lineHeight);
-                    sf::Text lineShadow(*g_font, visibleLine, dialogueSize);
+                    sf::Text lineShadow = MakeCrispText(*g_font, visibleLine, dialogueSize, false);
                     lineShadow.setPosition({std::round(contentLeft + 1.0f), lineY + 1.0f});
                     lineShadow.setFillColor(sf::Color(0, 0, 0, 175));
                     g_window->draw(lineShadow);
 
-                    sf::Text line(*g_font, visibleLine, dialogueSize);
+                    sf::Text line = MakeCrispText(*g_font, visibleLine, dialogueSize, false);
                     line.setPosition({std::round(contentLeft), lineY});
                     line.setFillColor(sf::Color(238, 240, 246));
                     g_window->draw(line);
@@ -2612,7 +2830,7 @@ EXPORT bool TickEngine(float deltaTime)
                 const float textHeight = static_cast<float>(layout.lines.size()) * lineHeight;
                 float lineY = layout.bounds.top + (layout.bounds.height - textHeight) * 0.5f - 2.0f;
                 for (const auto &wrappedLine : layout.lines) {
-                    sf::Text choiceText(*g_font, wrappedLine, choiceSize);
+                    sf::Text choiceText = MakeCrispText(*g_font, wrappedLine, choiceSize, hovered);
                     choiceText.setPosition({std::round(layout.bounds.left + 30.0f), std::round(lineY)});
                     choiceText.setFillColor(hovered ? sf::Color::White : sf::Color(228, 232, 240));
                     g_window->draw(choiceText);
@@ -2661,7 +2879,7 @@ EXPORT bool TickEngine(float deltaTime)
                     const auto lines = WrapText(historyText, *g_font, 15,
                                                 historyPanel.width - 56.0f, 2);
                     for (const auto &wrappedLine : lines) {
-                        sf::Text entry(*g_font, wrappedLine, 15);
+                        sf::Text entry = MakeCrispText(*g_font, wrappedLine, 15, false);
                         entry.setPosition({std::round(historyPanel.left + 28.0f), std::round(y)});
                         entry.setFillColor(sf::Color(226, 230, 238));
                         g_window->draw(entry);
@@ -2724,13 +2942,14 @@ EXPORT bool TickEngine(float deltaTime)
                         const sf::String bullet = sf::String::fromUtf8(fact.text.begin(), fact.text.end());
                         const auto lines = WrapText(bullet, *g_font, 15, rightArea.width - 52.0f, 3);
                         for (std::size_t li = 0; li < lines.size(); ++li) {
-                            sf::Text lineText(*g_font, (li == 0 ? sf::String(U"• ") : sf::String(U"  ")) + lines[li], 15);
+                            sf::Text lineText = MakeCrispText(*g_font, (li == 0 ? sf::String(U"• ") : sf::String(U"  ")) + lines[li], 15, false);
                             lineText.setPosition({std::round(rightArea.left + 22.0f), std::round(fy)});
                             lineText.setFillColor(fact.crossed ? sf::Color(126, 130, 142) : sf::Color(232, 236, 244));
                             g_window->draw(lineText);
 
                             if (fact.crossed) {
-                                const float strikeW = std::max(40.0f, lineText.getLocalBounds().size.x + 8.0f);
+                                const float textLogicalW = lineText.getLocalBounds().size.x / std::clamp(g_fbScale, 0.5f, 4.0f);
+                                const float strikeW = std::max(40.0f, textLogicalW + 8.0f);
                                 sf::RectangleShape strike({strikeW, 2.0f});
                                 strike.setPosition({std::round(rightArea.left + 20.0f), std::round(fy + 10.0f)});
                                 strike.setFillColor(sf::Color(224, 58, 76, 235));
@@ -2845,7 +3064,7 @@ EXPORT bool TickEngine(float deltaTime)
                 const auto lines = WrapText(description, *g_font, 13,
                                             bounds.width - 32.0f, 2);
                 for (std::size_t lineIndex = 0; lineIndex < lines.size(); ++lineIndex) {
-                    sf::Text line(*g_font, lines[lineIndex], 13);
+                    sf::Text line = MakeCrispText(*g_font, lines[lineIndex], 13, false);
                     line.setPosition({std::round(bounds.left + 16.0f),
                                       std::round(bounds.top + 38.0f + lineIndex * 18.0f)});
                     line.setFillColor(sf::Color(214, 218, 228));
@@ -2892,7 +3111,7 @@ EXPORT bool TickEngine(float deltaTime)
             const sf::String sub = sf::String::fromUtf8(g_toastSubtitle.begin(), g_toastSubtitle.end());
             const auto subLines = WrapText(sub, *g_font, 13, toastRect.width - 32.0f, 1);
             if (!subLines.empty()) {
-                sf::Text subText(*g_font, subLines[0], 13);
+                sf::Text subText = MakeCrispText(*g_font, subLines[0], 13, false);
                 subText.setPosition({std::round(toastRect.left + 16.0f), std::round(toastRect.top + 34.0f)});
                 subText.setFillColor(sf::Color(226, 230, 238, static_cast<std::uint8_t>(255 * fadeAlpha)));
                 g_window->draw(subText);
@@ -2904,7 +3123,7 @@ EXPORT bool TickEngine(float deltaTime)
         sf::Texture screenshot;
         if (screenshot.resize(g_window->getSize())) {
             screenshot.update(*g_window);
-            if (!screenshot.copyToImage().saveToFile(g_pendingScreenshotPath))
+            if (!screenshot.copyToImage().saveToFile(PathFromUtf8(g_pendingScreenshotPath)))
                 SetLastError("Failed to save screenshot: " + g_pendingScreenshotPath);
         }
         g_pendingScreenshotPath.clear();

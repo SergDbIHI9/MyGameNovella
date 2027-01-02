@@ -762,7 +762,46 @@
     renderQa();
   });
 
-  // Закрытие всех модальных окон
+  // --------------------------------------------------------------------------
+  // 8. СВОРАЧИВАЕМОЕ МОБИЛЬНОЕ МЕНЮ (СТРЕЛКА) И КНОПКА «НАВЕРХ»
+  // --------------------------------------------------------------------------
+  const navbarEl = document.getElementById("siteNavbar");
+  const navToggleBtn = document.getElementById("navToggleBtn");
+  const navLinksEl = document.getElementById("navLinks");
+
+  function setMobileMenuOpen(open) {
+    if (!navbarEl || !navToggleBtn) return;
+    navbarEl.classList.toggle("menu-open", open);
+    navToggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  navToggleBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const isOpen = navbarEl?.classList.contains("menu-open");
+    setMobileMenuOpen(!isOpen);
+  });
+
+  navLinksEl?.querySelectorAll("a").forEach((link) => {
+    link.addEventListener("click", () => setMobileMenuOpen(false));
+  });
+
+  document.addEventListener("click", (e) => {
+    if (navbarEl?.classList.contains("menu-open") && !navbarEl.contains(e.target)) {
+      setMobileMenuOpen(false);
+    }
+  });
+
+  const scrollTopBtn = document.getElementById("scrollTopBtn");
+  if (scrollTopBtn) {
+    window.addEventListener("scroll", () => {
+      scrollTopBtn.classList.toggle("hidden", window.scrollY < 420);
+    }, { passive: true });
+    scrollTopBtn.addEventListener("click", () => {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  }
+
+  // Закрытие всех модальных окон и мобильного меню
   document.querySelectorAll("[data-close]").forEach((el) => {
     el.addEventListener("click", () => {
       document.getElementById(el.dataset.close)?.classList.add("hidden");
@@ -772,6 +811,7 @@
     if (e.key === "Escape") {
       lightboxModal?.classList.add("hidden");
       qaModal?.classList.add("hidden");
+      setMobileMenuOpen(false);
     }
   });
 })();

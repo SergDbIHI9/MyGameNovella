@@ -3,29 +3,47 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Осколки Прошлого &amp; MyGameNovella v0.9.4 — Официальный сайт</title>
+  <title>Осколки Прошлого &amp; MyGameNovella v0.9.4.1 — Официальный сайт</title>
   <meta name="description" content="Детективно-мистическая визуальная новелла с 2D пиксельными головоломками и собственный визуальный движок MyGameNovella." />
+  <meta name="theme-color" content="#080a12" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Осколки Прошлого &amp; MyGameNovella v0.9.4.1" />
+  <meta property="og:description" content="Детективно-мистическая визуальная новелла с 2D пиксельными головоломками, живым Блокнотом и собственным редактором. Попробуйте 2D-комнату прямо в браузере!" />
+  <meta property="og:image" content="https://sergdbihi9.github.io/MyGameNovella/assets/hero_banner.jpg" />
+  <meta property="og:url" content="https://sergdbihi9.github.io/MyGameNovella/" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23080a12'/%3E%3Cpath d='M16 4 L25 16 L16 28 L7 16 Z' fill='%23cc2a3e' stroke='%23f2556a' stroke-width='1.5'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <!-- Живой фоновый холст с парящими осколками стекла и светлячками -->
   <canvas id="bgShardsCanvas" aria-hidden="true"></canvas>
 
-  <!-- Навигация -->
-  <header class="navbar">
+  <!-- Навигация (на мобильных компактно сворачивается кнопкой-стрелкой) -->
+  <header class="navbar" id="siteNavbar">
     <div class="container nav-inner">
       <a href="#top" class="brand">
         <span class="brand-shard">◆</span>
         <span>ОСКОЛКИ ПРОШЛОГО</span>
-        <span class="version-badge">v0.9.4</span>
+        <span class="version-badge">v0.9.4.1</span>
       </a>
-      <nav class="nav-links" aria-label="Основная навигация">
+
+      <div class="nav-mobile-actions">
+        <a href="#downloads" class="nav-cta nav-cta-compact">⬇ Скачать</a>
+        <button type="button" class="nav-toggle" id="navToggleBtn" aria-expanded="false" aria-controls="navLinks" aria-label="Показать или скрыть меню">
+          <svg class="chevron" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+      </div>
+
+      <nav class="nav-links" id="navLinks" aria-label="Основная навигация">
         <a href="#puzzle-demo">2D-Головоломка</a>
         <a href="#notebook">Блокнот</a>
         <a href="#characters">Персонажи</a>
         <a href="#engine">Редактор</a>
         <a href="#gallery">Арты и Обои</a>
-        <a href="#downloads" class="nav-cta">Скачать</a>
+        <a href="#downloads" class="nav-cta nav-cta-desktop">Скачать</a>
       </nav>
     </div>
   </header>
@@ -81,7 +99,7 @@
           <h2>2D-головоломки с исследованием комнат</h2>
           <p>
             В ключевые моменты расследования новелла переключается в пиксельный режим свободного перемещения
-            в духе <em>Omori</em>. Попробуйте мини-версию первой комнаты — <strong>Комнаты Юны</strong> — прямо в браузере!
+            в духе классических пиксельных сюжетных RPG. Попробуйте мини-версию первой комнаты — <strong>Комнаты Юны</strong> — прямо в браузере!
           </p>
         </div>
 
@@ -253,10 +271,11 @@
     <section id="downloads" class="section">
       <div class="container">
         <div class="section-head">
-          <span class="section-tag">СКАЧАТЬ • WINDOWS x64</span>
+          <span class="section-tag">СКАЧАТЬ • WINDOWS x64 • HOTFIX v0.9.4.1</span>
           <h2>Редактор MyGameNovella и тест игры</h2>
           <p>
-            Скачайте полный пакет редактора с игрой или отдельный первичный файл <code>ShardsOfThePast.novel</code> для тестирования.
+            Скачайте полный пакет редактора с игрой или автономную демо-версию (не требует .NET 9).
+            В обновлении <strong>v0.9.4.1</strong> исправлены запуск из папок с кириллицей, безрамочный полный экран (720p–4K + <code>F11</code>) и довырезка спрайтов.
           </p>
         </div>
 
@@ -434,6 +453,9 @@
       </div>
     </div>
   </div>
+
+  <!-- Плавающая кнопка «Наверх» -->
+  <button type="button" id="scrollTopBtn" class="scroll-top-btn hidden" aria-label="Прокрутить наверх" title="Наверх">▲</button>
 
   <script src="app.js"></script>
 </body>

@@ -386,12 +386,32 @@
     }
   }
 
+  function fitPuzzleCanvas() {
+    if (!el.puzzleCanvas || el.puzzleScreen.classList.contains('hidden')) return;
+    const frame = el.puzzleCanvas.parentElement;
+    if (!frame) return;
+    const availW = frame.clientWidth;
+    const availH = frame.clientHeight;
+    if (availW <= 0 || availH <= 0) return;
+
+    const ratio = (MAP_W * TILE) / (MAP_H * TILE); // 240 / 160 = 1.5
+    let w = availW;
+    let h = w / ratio;
+    if (h > availH) {
+      h = availH;
+      w = h * ratio;
+    }
+    el.puzzleCanvas.style.width = `${Math.max(240, Math.floor(w))}px`;
+    el.puzzleCanvas.style.height = `${Math.max(160, Math.floor(h))}px`;
+  }
+
   function resizeWeatherCanvas() {
     el.weatherCanvas.width = window.innerWidth;
     el.weatherCanvas.height = window.innerHeight;
     el.menuBgCanvas.width = window.innerWidth;
     el.menuBgCanvas.height = window.innerHeight;
     if (activeWeather !== 'None') setWeather(activeWeather);
+    fitPuzzleCanvas();
   }
 
   const menuShards = Array.from({ length: 24 }, () => ({
@@ -1229,6 +1249,8 @@
     updatePuzzleHud();
     openPuzzleDialog(puzzle.title, puzzle.introText);
     el.puzzleScreen.classList.remove('hidden');
+    fitPuzzleCanvas();
+    requestAnimationFrame(fitPuzzleCanvas);
   }
 
   function openPuzzleDialog(title, body) {

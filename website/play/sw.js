@@ -1,4 +1,4 @@
-const CACHE_NAME = 'shards-of-the-past-pwa-v0942';
+const CACHE_NAME = 'shards-of-the-past-pwa-v0943';
 
 const PRECACHE_URLS = [
   './',

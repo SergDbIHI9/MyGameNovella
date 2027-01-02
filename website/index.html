@@ -72,10 +72,13 @@
 
         <div class="hero-actions">
           <a href="#downloads" class="btn btn-primary">
-            ⬇ Скачать тест игры и редактор
+            ⬇ Скачать игру и редактор
+          </a>
+          <a href="play/index.html" class="btn btn-mobile">
+            📱 Играть на iPhone / Android
           </a>
           <a href="#puzzle-demo" class="btn btn-secondary">
-            🎮 Сыграть в 2D-головоломку
+            🎮 2D-головоломка в браузере
           </a>
           <button type="button" class="btn btn-ghost" id="openQaModalBtn">
             ✓ Чеклист тестера
@@ -267,44 +270,45 @@
       </div>
     </section>
 
-    <!-- СКАЧИВАНИЕ РЕДАКТОРА И ТЕСТОВОГО ФАЙЛА ИГРЫ -->
+    <!-- СКАЧИВАНИЕ РЕДАКТОРА И ИГРЫ НА ВСЕ ПЛАТФОРМЫ -->
     <section id="downloads" class="section">
       <div class="container">
         <div class="section-head">
-          <span class="section-tag">СКАЧАТЬ • WINDOWS x64 • HOTFIX v0.9.4.1</span>
-          <h2>Редактор MyGameNovella и тест игры</h2>
+          <span class="section-tag">СКАЧАТЬ • WINDOWS • LINUX • ANDROID • IPHONE • v0.9.4.1</span>
+          <h2>Скачать игру и редактор MyGameNovella</h2>
           <p>
-            Скачайте полный пакет редактора с игрой или автономную демо-версию (не требует .NET 9).
+            Полная версия <strong>«Осколки Прошлого»</strong> доступна на <strong>Windows x64</strong>, <strong>Linux x64</strong>,
+            <strong>Android (.apk)</strong> и <strong>iPhone / iPad (офлайн Safari PWA)</strong>.
             В обновлении <strong>v0.9.4.1</strong> исправлены запуск из папок с кириллицей, безрамочный полный экран (720p–4K + <code>F11</code>) и довырезка спрайтов.
           </p>
         </div>
 
         <div class="downloads-grid">
           <article class="card download-card featured">
-            <div class="dl-badge">ДЛЯ ИГРОКОВ • БЕЗ .NET</div>
-            <h3>Автономная демо-игра (Win64)</h3>
+            <div class="dl-badge">WINDOWS x64 • БЕЗ .NET</div>
+            <h3>Автономная демо-игра (Windows)</h3>
             <p class="dl-meta"><code>ShardsOfThePast_Demo_Win64.zip</code> • Self-Contained Release</p>
             <p>
               Полностью готовая сборка игры <strong>«Осколки Прошлого»</strong> для любого ПК на Windows 10/11 (x64).
-              <strong>Не требует установки .NET 9</strong> — просто распакуйте и запустите <code>Play_ShardsOfThePast.bat</code>!
+              <strong>Не требует установки .NET 9</strong> — распакуйте и запустите <code>Play_ShardsOfThePast.bat</code>!
             </p>
             <ul class="dl-list">
               <li>102 узла, 3 2D-головоломки, 4 концовки</li>
-              <li>Release-сборка <code>EngineCore.dll</code> + SFML 3.1</li>
-              <li>Включён <code>QA_CHECKLIST.md</code></li>
+              <li>Release-сборка <code>EngineCore.dll</code> + SFML 3.1 + 720p–4K</li>
+              <li>Поддержка любых путей (включая кириллицу)</li>
             </ul>
             <a href="https://github.com/SergDbIHI9/MyGameNovella/releases/download/v0.9.4-test/ShardsOfThePast_Demo_Win64.zip" class="btn btn-primary dl-btn">
-              ⬇ Скачать Игру (без .NET)
+              ⬇ Скачать для Windows (без .NET)
             </a>
           </article>
 
           <article class="card download-card featured">
-            <div class="dl-badge secondary">РЕДАКТОР + ПЛЕЕР</div>
-            <h3>Редактор MyGameNovella v0.9.4</h3>
-            <p class="dl-meta"><code>MyGameNovella_Editor_v0.9.4_Win64.zip</code> • Компактный Release</p>
+            <div class="dl-badge secondary">WINDOWS x64 • РЕДАКТОР</div>
+            <h3>Редактор MyGameNovella (Windows)</h3>
+            <p class="dl-meta"><code>MyGameNovella_Editor_v0.9.4_Win64.zip</code> • Release</p>
             <p>
-              Визуальный редактор <strong>EngineEditor</strong>, плеер <strong>EnginePlayer</strong>, нативное ядро <code>EngineCore.dll</code>,
-              игра, все ассеты, полная документация <code>docs/</code> и батники запуска в 1 клик.
+              Визуальный редактор <strong>EngineEditor</strong>, плеер <strong>EnginePlayer</strong>, ядро <code>EngineCore.dll</code>,
+              игра, все ассеты и документация <code>docs/</code>.
             </p>
             <ul class="dl-list">
               <li><code>Open_Editor.bat</code> — редактор графа и 2D-узлов</li>
@@ -312,12 +316,81 @@
               <li>Требуется <a href="https://dotnet.microsoft.com/download/dotnet/9.0" target="_blank" rel="noopener">.NET 9 Desktop Runtime</a></li>
             </ul>
             <a href="https://github.com/SergDbIHI9/MyGameNovella/releases/download/v0.9.4-test/MyGameNovella_Editor_v0.9.4_Win64.zip" class="btn btn-secondary dl-btn">
-              ⬇ Скачать Редактор + Игру (.zip)
+              ⬇ Скачать Редактор Win64 (.zip)
             </a>
           </article>
 
           <article class="card download-card">
-            <div class="dl-badge secondary">ДЛЯ ТЕСТЕРОВ</div>
+            <div class="dl-badge linux">LINUX x64 • БЕЗ .NET</div>
+            <h3>Автономная демо-игра (Linux x64)</h3>
+            <p class="dl-meta"><code>ShardsOfThePast_Demo_Linux64.tar.gz</code> • Self-Contained</p>
+            <p>
+              Нативный порт на <strong>Linux x64</strong> (Ubuntu, Debian, Fedora, Arch, Steam Deck):
+              скомпилированное ядро <code>libEngineCore.so</code> + SFML 3.1 + <code>DejaVuSans.ttf</code> внутри архива.
+            </p>
+            <ul class="dl-list">
+              <li>Распакуйте и запустите <code>./Play_ShardsOfThePast.sh</code></li>
+              <li>Не требует установки .NET SDK или SFML</li>
+              <li>Собран автоматически в CI на <code>ubuntu-latest</code></li>
+            </ul>
+            <a href="https://github.com/SergDbIHI9/MyGameNovella/releases/download/v0.9.4-test/ShardsOfThePast_Demo_Linux64.tar.gz" class="btn btn-primary dl-btn">
+              🐧 Скачать Игру для Linux (.tar.gz)
+            </a>
+          </article>
+
+          <article class="card download-card">
+            <div class="dl-badge linux">LINUX x64 • РЕДАКТОР + ПЛЕЕР</div>
+            <h3>Редактор MyGameNovella (Linux x64)</h3>
+            <p class="dl-meta"><code>MyGameNovella_Editor_v0.9.4_Linux64.tar.gz</code> • Self-Contained</p>
+            <p>
+              Полный визуальный редактор <strong>EngineEditor</strong> и плеер <strong>EnginePlayer</strong> на Avalonia + нативное ядро <code>libEngineCore.so</code> для Linux x64.
+            </p>
+            <ul class="dl-list">
+              <li><code>./Open_Editor.sh</code> — запуск редактора графа</li>
+              <li><code>./Play_ShardsOfThePast.sh</code> — запуск игры</li>
+              <li>Включает сценарий, ассеты и <code>docs/</code></li>
+            </ul>
+            <a href="https://github.com/SergDbIHI9/MyGameNovella/releases/download/v0.9.4-test/MyGameNovella_Editor_v0.9.4_Linux64.tar.gz" class="btn btn-secondary dl-btn">
+              🐧 Скачать Редактор Linux (.tar.gz)
+            </a>
+          </article>
+
+          <article class="card download-card featured">
+            <div class="dl-badge android">ANDROID • ОФЛАЙН APK</div>
+            <h3>Осколки Прошлого для Android</h3>
+            <p class="dl-meta"><code>ShardsOfThePast_v0.9.4_Android.apk</code> • Android 7.0+ (Офлайн)</p>
+            <p>
+              Нативное Android-приложение со встроенным сценарием, графикой, музыкой, сенсорной крестовиной для всех трёх 2D-головоломок, Блокнотом и сохранениями.
+            </p>
+            <ul class="dl-list">
+              <li>Работает <strong>полностью без интернета</strong></li>
+              <li>Полноэкранный режим + поддержка кнопки «Назад»</li>
+              <li>6 слотов сохранений + Автосохранение + Достижения</li>
+            </ul>
+            <a href="https://github.com/SergDbIHI9/MyGameNovella/releases/download/v0.9.4-test/ShardsOfThePast_v0.9.4_Android.apk" class="btn btn-primary dl-btn">
+              🤖 Скачать Android (.apk)
+            </a>
+          </article>
+
+          <article class="card download-card featured">
+            <div class="dl-badge ios">IPHONE / IPAD • SAFARI PWA</div>
+            <h3>Осколки Прошлого для iPhone / iPad</h3>
+            <p class="dl-meta"><code>play/index.html</code> • Офлайн-приложение без App Store</p>
+            <p>
+              Полноценная мобильная версия всех 102 сцен, 3 пиксельных 2D-головоломок, Блокнота, музыки и 4 концовок. Устанавливается на рабочий стол iPhone за 10 секунд!
+            </p>
+            <ul class="dl-list">
+              <li>Откройте в <strong>Safari</strong> → нажмите <strong>«Поделиться» ⬆</strong></li>
+              <li>Выберите <strong>«На экран Домой»</strong> → <strong>«Добавить»</strong></li>
+              <li>Запускается на весь экран и работает <strong>офлайн</strong></li>
+            </ul>
+            <a href="play/index.html" class="btn btn-mobile dl-btn">
+              📱 Играть на iPhone / в браузере
+            </a>
+          </article>
+
+          <article class="card download-card">
+            <div class="dl-badge secondary">ДЛЯ ТЕСТЕРОВ И СЦЕНАРИСТОВ</div>
             <h3>Тестовый пакет игры</h3>
             <p class="dl-meta"><code>ShardsOfThePast_TestPack.zip</code> • ~11 MB</p>
             <p>
@@ -355,15 +428,17 @@
 
         <div class="card install-steps">
           <div class="install-steps-head">
-            <h4>Быстрая инструкция для тестеров</h4>
+            <h4>Быстрая инструкция по платформам</h4>
             <a href="https://github.com/SergDbIHI9/MyGameNovella/issues/new?template=bug_report.md" target="_blank" rel="noopener" class="btn btn-primary btn-sm">
               🐛 Сообщить о баге (GitHub Issues)
             </a>
           </div>
           <ol>
-            <li>Если хотите <strong>только протестировать игру</strong> — скачайте <strong>ShardsOfThePast_Demo_Win64.zip</strong>, распакуйте и запустите <code>Play_ShardsOfThePast.bat</code> (.NET устанавливать не нужно!).</li>
-            <li>Если хотите проверить <strong>визуальный редактор</strong> — скачайте <strong>MyGameNovella_Editor_v0.9.4_Win64.zip</strong> (потребуется <a href="https://dotnet.microsoft.com/download/dotnet/9.0" target="_blank" rel="noopener">.NET 9 Desktop Runtime</a>) и запустите <code>Open_Editor.bat</code>.</li>
-            <li>Пройдите пункты из <button type="button" class="link-btn" id="openQaModalBtn2">Чеклиста тестирования (QA)</button> и отправьте найденные замечания через кнопку <strong>«Сообщить о баге»</strong>.</li>
+            <li><strong>Windows:</strong> скачайте <strong>ShardsOfThePast_Demo_Win64.zip</strong>, распакуйте в любую папку (кириллица поддерживается!) и запустите <code>Play_ShardsOfThePast.bat</code>.</li>
+            <li><strong>Linux x64:</strong> распакуйте <code>tar -xzf ShardsOfThePast_Demo_Linux64.tar.gz</code> и запустите <code>./Play_ShardsOfThePast.sh</code> (или <code>./Open_Editor.sh</code> в пакете редактора).</li>
+            <li><strong>Android:</strong> скачайте и установите <strong>ShardsOfThePast_v0.9.4_Android.apk</strong> (при первом запуске разрешите установку из неизвестных источников).</li>
+            <li><strong>iPhone / iPad:</strong> откройте <a href="play/index.html"><strong>Мобильную версию</strong></a> в <strong>Safari</strong>, нажмите <strong>Поделиться ⬆ → На экран Домой</strong> — игра закэшируется и будет работать офлайн.</li>
+            <li>Пройдите пункты из <button type="button" class="link-btn" id="openQaModalBtn2">Чеклиста тестирования (QA)</button> и присылайте замечания через кнопку <strong>«Сообщить о баге»</strong>.</li>
           </ol>
         </div>
       </div>

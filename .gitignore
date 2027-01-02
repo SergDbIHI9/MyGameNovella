@@ -13,6 +13,14 @@ EngineCore/build/
 dist/
 website/downloads/*.zip
 
+# Артефакты сборки Android (генерируются в CI)
+EngineAndroid/.gradle/
+EngineAndroid/build/
+EngineAndroid/app/build/
+EngineAndroid/app/src/main/assets/www/
+EngineAndroid/*.jks
+EngineAndroid/*.keystore
+
 # Временные файлы
 *.tmp
 *.log

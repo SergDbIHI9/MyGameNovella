@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>Осколки Прошлого — Играть</title>
+  <meta name="description" content="Полная мобильная версия визуальной новеллы «Осколки Прошлого» с 2D-головоломками, Блокнотом и офлайн-поддержкой." />
+  <meta name="theme-color" content="#0e1018" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Осколки Прошлого" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="player.css?v=0943" />
+</head>
+<body>
+  <div id="appRoot" class="app-root">
+    <!-- ИГРОВАЯ СЦЕНА (ФОНЫ, ПОГОДА, ПЕРСОНАЖИ, ВСПЫШКА) -->
+    <div id="stage" class="stage">
+      <div id="bgLayerA" class="bg-layer active"></div>
+      <div id="bgLayerB" class="bg-layer"></div>
+      <canvas id="weatherCanvas" class="weather-canvas" aria-hidden="true"></canvas>
+
+      <div id="charactersLayer" class="characters-layer">
+        <img id="charPrimary" class="char-sprite primary hidden" alt="" draggable="false" />
+        <img id="charSecondary" class="char-sprite secondary hidden" alt="" draggable="false" />
+      </div>
+
+      <div id="flashOverlay" class="flash-overlay" aria-hidden="true"></div>
+    </div>
+
+    <!-- ЭКРАН ЗАГРУЗКИ -->
+    <div id="loadingScreen" class="overlay-screen loading-screen">
+      <div class="loading-shard">◆</div>
+      <div class="loading-title">ОСКОЛКИ ПРОШЛОГО</div>
+      <div id="loadingStatus" class="loading-status">Загрузка сценария и ресурсов…</div>
+    </div>
+
+    <!-- ГЛАВНОЕ МЕНЮ -->
+    <section id="mainMenuScreen" class="overlay-screen main-menu hidden" aria-label="Главное меню">
+      <canvas id="menuBgCanvas" class="menu-bg-canvas" aria-hidden="true"></canvas>
+      <div class="menu-card">
+        <div class="menu-eyebrow">MYGAMENOVELLA • MOBILE EDITION</div>
+        <h1 id="menuTitle" class="menu-title">ОСКОЛКИ ПРОШЛОГО</h1>
+        <p id="menuSubtitle" class="menu-subtitle">Каждое воспоминание имеет цену</p>
+
+        <div class="menu-buttons">
+          <button type="button" id="btnContinue" class="m-btn m-btn-primary hidden">⏩ Продолжить</button>
+          <button type="button" id="btnNewGame" class="m-btn m-btn-primary">▶ Начать игру</button>
+          <button type="button" id="btnMenuLoad" class="m-btn m-btn-secondary">📂 Загрузить сохранение</button>
+          <div class="menu-row">
+            <button type="button" id="btnMenuAch" class="m-btn m-btn-ghost">🏆 Достижения</button>
+            <button type="button" id="btnMenuSettings" class="m-btn m-btn-ghost">⚙ Настройки</button>
+          </div>
+          <button type="button" id="btnInstallPwa" class="m-btn m-btn-install hidden">📱 Установить на iPhone / Android</button>
+          <a id="btnBackToSite" href="../index.html" class="m-btn m-btn-link">← Вернуться на сайт игры</a>
+        </div>
+
+        <div id="menuFooter" class="menu-footer">Осколки Прошлого — v0.9.4 (Offline)</div>
+      </div>
+    </section>
+
+    <!-- ИНТЕРФЕЙС ВИЗУАЛЬНОЙ НОВЕЛЛЫ -->
+    <div id="vnHud" class="vn-hud hidden">
+      <!-- Верхняя панель быстрых кнопок -->
+      <header class="hud-top">
+        <div class="hud-group">
+          <button type="button" id="btnHudMenu" class="hud-btn" title="Главное меню">☰ Меню</button>
+          <button type="button" id="btnHudNotebook" class="hud-btn" title="Блокнот (N)">
+            📓 Блокнот <span id="notebookBadge" class="badge hidden">!</span>
+          </button>
+        </div>
+        <div class="hud-group">
+          <button type="button" id="btnHudHistory" class="hud-btn" title="История (L)">📜</button>
+          <button type="button" id="btnHudAuto" class="hud-btn" title="Авточтение (A)">▶▶</button>
+          <button type="button" id="btnHudSave" class="hud-btn" title="Сохранить">💾</button>
+          <button type="button" id="btnHudLoad" class="hud-btn" title="Загрузить">📂</button>
+          <button type="button" id="btnHudSettings" class="hud-btn" title="Настройки">⚙</button>
+        </div>
+      </header>
+
+      <!-- Невидимая область клика по экрану для листания -->
+      <div id="stageTapZone" class="stage-tap-zone" aria-label="Продолжить диалог"></div>
+
+      <!-- Слой выборов -->
+      <div id="choiceOverlay" class="choice-overlay hidden" role="group" aria-label="Выбор ответа">
+        <div id="choicePrompt" class="choice-prompt"></div>
+        <div id="choiceList" class="choice-list"></div>
+      </div>
+
+      <!-- Диалоговое окно -->
+      <div id="dialogueBox" class="dialogue-box" role="button" tabindex="0">
+        <div id="speakerBadge" class="speaker-badge hidden"></div>
+        <div id="dialogueText" class="dialogue-text"></div>
+        <div id="nextArrow" class="next-arrow">▼</div>
+      </div>
+    </div>
+
+    <!-- 2D ПИКСЕЛЬНАЯ ГОЛОВОЛОМКА -->
+    <section id="puzzleScreen" class="puzzle-screen hidden" aria-label="2D пиксельная головоломка">
+      <div class="puzzle-topbar">
+        <div class="puzzle-title-wrap">
+          <div id="puzzleTitle" class="puzzle-title">Комната Юны</div>
+          <div id="puzzleCounters" class="puzzle-counters">Улики: 0 / 2</div>
+        </div>
+        <div class="puzzle-top-actions">
+          <button type="button" id="btnPuzzleNotebook" class="hud-btn">📓</button>
+          <button type="button" id="btnPuzzleMenu" class="hud-btn">☰</button>
+        </div>
+      </div>
+
+      <div class="puzzle-stage-wrap">
+        <div class="puzzle-canvas-frame" id="puzzleCanvasFrame">
+          <canvas id="puzzleCanvas" width="240" height="160" aria-label="Поле 2D головоломки"></canvas>
+          <div id="puzzlePromptBubble" class="puzzle-prompt-bubble hidden">[E] Осмотреть</div>
+        </div>
+
+        <div id="puzzleDialogBox" class="puzzle-dialog hidden" role="button" tabindex="0">
+          <div id="puzzleDialogTitle" class="puzzle-dialog-title">Комната Юны</div>
+          <div id="puzzleDialogBody" class="puzzle-dialog-body"></div>
+          <div class="puzzle-dialog-hint">Нажмите [E] или коснитесь окна</div>
+        </div>
+      </div>
+
+      <div class="puzzle-controls">
+        <div class="dpad" id="puzzleDpad" aria-label="Крестовина перемещения">
+          <button type="button" class="dpad-btn up" data-dir="up" aria-label="Вверх">▲</button>
+          <button type="button" class="dpad-btn left" data-dir="left" aria-label="Влево">◀</button>
+          <div class="dpad-center"></div>
+          <button type="button" class="dpad-btn right" data-dir="right" aria-label="Вправо">▶</button>
+          <button type="button" class="dpad-btn down" data-dir="down" aria-label="Вниз">▼</button>
+        </div>
+
+        <div class="puzzle-action-col">
+          <div id="puzzleHintLine" class="puzzle-hint-line">Подойди к предмету и нажми «Осмотреть»</div>
+          <button type="button" id="btnPuzzleInteract" class="interact-btn">
+            <span class="interact-key">E</span>
+            <span id="btnPuzzleInteractLabel">Осмотреть</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ТОСТЫ (ДОСТИЖЕНИЯ, БЛОКНОТ, АВТОСОХРАНЕНИЕ) -->
+    <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+    <!-- МОДАЛКА: БЛОКНОТ -->
+    <div id="notebookModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Блокнот расследования">
+      <div class="modal-backdrop" data-close="notebookModal"></div>
+      <div class="modal-panel">
+        <div class="modal-head">
+          <h2>📓 Блокнот расследования</h2>
+          <button type="button" class="modal-close" data-close="notebookModal">✕</button>
+        </div>
+        <div id="nbTabs" class="nb-tabs"></div>
+        <div id="nbContent" class="modal-body nb-content"></div>
+      </div>
+    </div>
+
+    <!-- МОДАЛКА: СОХРАНЕНИЯ / ЗАГРУЗКА -->
+    <div id="saveLoadModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Сохранения">
+      <div class="modal-backdrop" data-close="saveLoadModal"></div>
+      <div class="modal-panel">
+        <div class="modal-head">
+          <h2 id="saveLoadTitle">💾 Сохранить игру</h2>
+          <button type="button" class="modal-close" data-close="saveLoadModal">✕</button>
+        </div>
+        <div id="saveSlotsList" class="modal-body save-slots-list"></div>
+      </div>
+    </div>
+
+    <!-- МОДАЛКА: ИСТОРИЯ -->
+    <div id="historyModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="История диалогов">
+      <div class="modal-backdrop" data-close="historyModal"></div>
+      <div class="modal-panel">
+        <div class="modal-head">
+          <h2>📜 История диалогов</h2>
+          <button type="button" class="modal-close" data-close="historyModal">✕</button>
+        </div>
+        <div id="historyList" class="modal-body history-list"></div>
+      </div>
+    </div>
+
+    <!-- МОДАЛКА: ДОСТИЖЕНИЯ -->
+    <div id="achievementsModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Достижения">
+      <div class="modal-backdrop" data-close="achievementsModal"></div>
+      <div class="modal-panel">
+        <div class="modal-head">
+          <h2>🏆 Достижения</h2>
+          <button type="button" class="modal-close" data-close="achievementsModal">✕</button>
+        </div>
+        <div id="achievementsList" class="modal-body achievements-list"></div>
+      </div>
+    </div>
+
+    <!-- МОДАЛКА: НАСТРОЙКИ -->
+    <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Настройки">
+      <div class="modal-backdrop" data-close="settingsModal"></div>
+      <div class="modal-panel">
+        <div class="modal-head">
+          <h2>⚙ Настройки</h2>
+          <button type="button" class="modal-close" data-close="settingsModal">✕</button>
+        </div>
+        <div class="modal-body settings-body">
+          <label class="setting-row">
+            <span>Громкость музыки: <strong id="valMusicVol">70%</strong></span>
+            <input type="range" id="inpMusicVol" min="0" max="100" step="5" value="70" />
+          </label>
+          <label class="setting-row">
+            <span>Громкость звуков (SFX): <strong id="valSfxVol">85%</strong></span>
+            <input type="range" id="inpSfxVol" min="0" max="100" step="5" value="85" />
+          </label>
+          <label class="setting-row">
+            <span>Скорость печати текста: <strong id="valTextSpeed">65</strong> симв/с</span>
+            <input type="range" id="inpTextSpeed" min="20" max="140" step="5" value="65" />
+          </label>
+          <label class="setting-row">
+            <span>Размер шрифта: <strong id="valFontSize">17px</strong></span>
+            <input type="range" id="inpFontSize" min="14" max="24" step="1" value="17" />
+          </label>
+          <div class="settings-actions">
+            <button type="button" id="btnClearSaves" class="m-btn m-btn-danger">🗑 Сбросить все сохранения</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- МОДАЛКА: КОНЦОВКА -->
+    <div id="endingModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Финал истории">
+      <div class="modal-backdrop"></div>
+      <div class="modal-panel ending-panel">
+        <div class="ending-shard">◆</div>
+        <h2 id="endingTitle">История завершена</h2>
+        <p id="endingText" class="ending-desc"></p>
+        <div class="ending-actions">
+          <button type="button" id="btnEndingMenu" class="m-btn m-btn-primary">В главное меню</button>
+          <button type="button" id="btnEndingLoad" class="m-btn m-btn-secondary">Загрузить сохранение</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- МОДАЛКА: КАК УСТАНОВИТЬ НА IPHONE / ANDROID -->
+    <div id="iosGuideModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Установка на телефон">
+      <div class="modal-backdrop" data-close="iosGuideModal"></div>
+      <div class="modal-panel">
+        <div class="modal-head">
+          <h2>📱 Установка как приложение</h2>
+          <button type="button" class="modal-close" data-close="iosGuideModal">✕</button>
+        </div>
+        <div class="modal-body guide-body">
+          <h3>На iPhone / iPad (Safari):</h3>
+          <ol>
+            <li>Откройте эту страницу именно в <strong>Safari</strong>.</li>
+            <li>Нажмите кнопку <strong>«Поделиться»</strong> (квадрат со стрелкой вверх ⬆ внизу экрана).</li>
+            <li>Прокрутите вниз и выберите <strong>«На экран Домой»</strong> → <strong>«Добавить»</strong>.</li>
+          </ol>
+          <p class="guide-note">После этого иконка «Осколки Прошлого» появится на рабочем столе iPhone и будет открываться на весь экран без адресной строки и работать <strong>полностью офлайн</strong>!</p>
+
+          <h3>На Android:</h3>
+          <p class="guide-note">Вы можете скачать нативный офлайн <strong>.apk</strong> на главной странице сайта или нажать меню браузера <code>⋮</code> → <strong>«Установить приложение»</strong>.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="player.js?v=0943"></script>
+</body>
+</html>

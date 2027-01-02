@@ -1,0 +1,26 @@
+{
+  "name": "Осколки Прошлого",
+  "short_name": "Осколки",
+  "description": "Мрачный психологический детектив с 2D пиксельными головоломками на движке MyGameNovella",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e1018",
+  "theme_color": "#0e1018",
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

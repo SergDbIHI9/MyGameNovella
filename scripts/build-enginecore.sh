@@ -9,6 +9,8 @@ if [[ -z "$OUT_DIR" ]]; then
   exit 1
 fi
 
+PORTABLE="${ENGINECORE_PORTABLE_LINUX:-ON}"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 ENGINE_CORE="$REPO_ROOT/EngineCore"
@@ -23,7 +25,8 @@ fi
 
 cmake -S "$ENGINE_CORE" -B "$BUILD_DIR" \
   "${GENERATOR_ARGS[@]}" \
-  -DCMAKE_BUILD_TYPE="$CONFIG"
+  -DCMAKE_BUILD_TYPE="$CONFIG" \
+  -DENGINECORE_PORTABLE_LINUX="$PORTABLE"
 
 cmake --build "$BUILD_DIR" --config "$CONFIG" -j"$(nproc)"
 
@@ -35,8 +38,8 @@ else
   exit 1
 fi
 
-# Копируем разделяемые библиотеки SFML 3 (если SFML собиралась через FetchContent) с сохранением симлинков.
-if [[ -d "$BUILD_DIR/_deps/sfml-build/lib" ]]; then
+# Если SFML собиралась динамически (не portable), копируем libsfml-*.so* с сохранением симлинков.
+if [[ -d "$BUILD_DIR/_deps/sfml-build/lib" ]] && compgen -G "$BUILD_DIR/_deps/sfml-build/lib/libsfml-*.so*" >/dev/null; then
   cp -a "$BUILD_DIR/_deps/sfml-build/lib/"libsfml-*.so* "$OUT_DIR/" || true
 fi
 
@@ -51,4 +54,4 @@ for FONT_CANDIDATE in \
   fi
 done
 
-echo "EngineCore ($CONFIG, Linux) copied to $OUT_DIR"
+echo "EngineCore ($CONFIG, Linux, portable=$PORTABLE) copied to $OUT_DIR"

@@ -5,7 +5,7 @@ using System.Linq;
 namespace EnginePlayer;
 
 /// <summary>
-/// Точка входа автономного плеера (<c>EnginePlayer.exe</c>).
+/// Точка входа автономного плеера (<c>EnginePlayer</c>).
 /// Запускает runtime движка сразу в игровом режиме (<c>--play</c>), минуя интерфейс редактора графа.
 /// </summary>
 public static class Program
@@ -14,7 +14,7 @@ public static class Program
     /// Разбирает аргументы командной строки:
     /// 1) если уже передан флаг <c>--play</c>, пробрасывает аргументы как есть;
     /// 2) если передан путь к <c>.novel</c>, преобразует его в абсолютный и запускает с <c>--play</c>;
-    /// 3) без аргументов открывает встроенный файл <c>Content/game.novel</c> рядом с <c>EnginePlayer.exe</c>.
+    /// 3) без аргументов ищет встроенный файл <c>Content/game.novel</c>, <c>Content/ShardsOfThePast.novel</c> или первый <c>Content/*.novel</c>.
     /// </summary>
     [STAThread]
     public static void Main(string[] args)
@@ -30,10 +30,33 @@ public static class Program
         }
         else
         {
-            playerArgs = new[] { "--play", Path.Combine(AppContext.BaseDirectory, "Content", "game.novel") };
+            playerArgs = new[] { "--play", ResolveDefaultNovelPath() };
         }
 
         // Делегируем запуск общему runtime-ядру из EngineEditor.
         EngineEditor.Program.Main(playerArgs);
+    }
+
+    private static string ResolveDefaultNovelPath()
+    {
+        string contentDir = Path.Combine(AppContext.BaseDirectory, "Content");
+        string gameNovel = Path.Combine(contentDir, "game.novel");
+        if (File.Exists(gameNovel))
+            return gameNovel;
+
+        string shardsNovel = Path.Combine(contentDir, "ShardsOfThePast.novel");
+        if (File.Exists(shardsNovel))
+            return shardsNovel;
+
+        if (Directory.Exists(contentDir))
+        {
+            string? firstNovel = Directory.EnumerateFiles(contentDir, "*.novel")
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
+            if (!string.IsNullOrEmpty(firstNovel))
+                return firstNovel;
+        }
+
+        return gameNovel;
     }
 }

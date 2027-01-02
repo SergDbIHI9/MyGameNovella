@@ -547,13 +547,13 @@ html, body {
 }
 
 .puzzle-title {
-  font-size: 1rem;
+  font-size: clamp(1rem, 1.7vw, 1.32rem);
   font-weight: 800;
   color: var(--gold);
 }
 
 .puzzle-counters {
-  font-size: 0.82rem;
+  font-size: clamp(0.84rem, 1.2vw, 0.98rem);
   color: #cfd8ec;
   margin-top: 2px;
 }
@@ -567,32 +567,36 @@ html, body {
   position: relative;
   flex: 1;
   min-height: 0;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 4px 0;
 }
 
 .puzzle-canvas-frame {
   position: relative;
   width: 100%;
   height: 100%;
-  max-width: 820px;
+  max-width: 1200px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 #puzzleCanvas {
-  width: auto;
+  width: 100%;
   height: auto;
   max-width: 100%;
   max-height: 100%;
   aspect-ratio: 3 / 2;
+  display: block;
+  object-fit: contain;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
-  border-radius: 12px;
+  border-radius: 14px;
   border: 2px solid var(--accent-bright);
-  box-shadow: 0 16px 46px rgba(0, 0, 0, 0.72);
+  box-shadow: 0 18px 54px rgba(0, 0, 0, 0.78);
   background: #08080e;
 }
 
@@ -652,7 +656,7 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  max-width: 820px;
+  max-width: 1100px;
   width: 100%;
   margin: 0 auto;
   padding-top: 4px;
@@ -660,9 +664,9 @@ html, body {
 
 .dpad {
   display: grid;
-  grid-template-columns: repeat(3, 50px);
-  grid-template-rows: repeat(3, 50px);
-  gap: 4px;
+  grid-template-columns: repeat(3, 52px);
+  grid-template-rows: repeat(3, 52px);
+  gap: 5px;
   touch-action: none;
 }
 
@@ -1041,6 +1045,27 @@ html, body {
   color: var(--muted);
   padding: 26px 12px;
   font-size: 0.9rem;
+}
+
+/* DESKTOP / LARGE SCREENS — give the 2D room maximum viewport height */
+@media (min-width: 960px) and (min-height: 620px) {
+  .puzzle-screen {
+    padding: 14px 24px 14px;
+    gap: 8px;
+  }
+  .dpad {
+    grid-template-columns: repeat(3, 40px);
+    grid-template-rows: repeat(3, 40px);
+    gap: 4px;
+  }
+  .dpad-btn {
+    font-size: 0.95rem;
+    border-radius: 10px;
+  }
+  .interact-btn {
+    min-height: 52px;
+    min-width: 168px;
+  }
 }
 
 /* LANDSCAPE PHONES */

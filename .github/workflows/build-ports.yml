@@ -31,6 +31,7 @@ jobs:
             build-essential cmake ninja-build pkg-config \
             libx11-dev libxrandr-dev libxcursor-dev libxi-dev \
             libudev-dev libgl1-mesa-dev libfreetype-dev \
+            libharfbuzz-dev libbrotli-dev libpng-dev zlib1g-dev \
             libopenal-dev libflac-dev libvorbis-dev libogg-dev \
             fonts-dejavu-core
 
@@ -40,6 +41,12 @@ jobs:
           chmod +x scripts/build-enginecore.sh
           bash scripts/build-enginecore.sh Release "$PWD/native-linux"
           ls -la "$PWD/native-linux"
+          if ! ls "$PWD/native-linux"/libsfml-*.so* >/dev/null 2>&1; then
+            echo "Checking SFML libs in build tree..."
+            find EngineCore/build/linux-Release -name 'libsfml-*.so*' -exec cp -a {} "$PWD/native-linux/" \;
+            ls -la "$PWD/native-linux"
+          fi
+          LD_LIBRARY_PATH="$PWD/native-linux" ldd "$PWD/native-linux/libEngineCore.so"
 
       - name: Run unit tests (35/35)
         run: |

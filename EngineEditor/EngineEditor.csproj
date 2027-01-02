@@ -36,4 +36,18 @@
     <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\scripts\build-enginecore.ps1&quot; -Configuration &quot;$(Configuration)&quot; -OutputDirectory &quot;$(PublishDir).&quot;"
           ConsoleToMSBuild="true" />
   </Target>
+
+  <Target Name="BuildAndCopyNativeEngineUnix"
+          AfterTargets="Build"
+          Condition="'$(EnableNativeEngineBuild)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(OS)' != 'Windows_NT'">
+    <Exec Command="bash &quot;$(MSBuildProjectDirectory)/../scripts/build-enginecore.sh&quot; &quot;$(Configuration)&quot; &quot;$(TargetDir)&quot;"
+          ConsoleToMSBuild="true" />
+  </Target>
+
+  <Target Name="CopyNativeEngineToPublishDirectoryUnix"
+          AfterTargets="Publish"
+          Condition="'$(EnableNativeEngineBuild)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(OS)' != 'Windows_NT'">
+    <Exec Command="bash &quot;$(MSBuildProjectDirectory)/../scripts/build-enginecore.sh&quot; &quot;$(Configuration)&quot; &quot;$(PublishDir)&quot;"
+          ConsoleToMSBuild="true" />
+  </Target>
 </Project>

@@ -53,7 +53,11 @@ static std::filesystem::path PathFromUtf8(const std::string &utf8)
     return std::filesystem::path(utf8);
 }
 
+#ifdef _WIN32
 #define EXPORT extern "C" __declspec(dllexport)
+#else
+#define EXPORT extern "C" __attribute__((visibility("default")))
+#endif
 
 // Текущий экран нативного окна SFML: диалоги, Главное меню, Настройки или 2D-головоломка.
 enum class ScreenMode
@@ -1559,13 +1563,22 @@ EXPORT void InitEngine(int width, int height, const char *title, const char *bas
     InitMenuParticles();
     RecreateWindow(false);
 
-    // Prefer modern smooth Segoe UI over legacy Arial for crisp typography
+    // Подбираем плавный системный или встроенный шрифт (Windows: Segoe UI / Arial, Linux: DejaVu / Noto / Liberation).
     const std::string base = basePath ? basePath : "";
-    const std::array<std::string, 4> fontCandidates = {
+    const std::vector<std::string> fontCandidates = {
+#ifdef _WIN32
         base + "segoeui.ttf",
         "C:/Windows/Fonts/segoeui.ttf",
         base + "arial.ttf",
         "C:/Windows/Fonts/arial.ttf"
+#else
+        base + "DejaVuSans.ttf",
+        base + "arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf"
+#endif
     };
 
     g_font.emplace();

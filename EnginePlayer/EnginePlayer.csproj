@@ -24,4 +24,18 @@
           SkipUnchangedFiles="true"
           Condition="Exists('..\EngineEditor\bin\$(Configuration)\$(TargetFramework)\EngineCore.dll')" />
   </Target>
+
+  <Target Name="CopyNativeEngineToPlayerUnix"
+          AfterTargets="Build"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(OS)' != 'Windows_NT'">
+    <ItemGroup>
+      <_NativeEngineUnixFiles Include="../EngineEditor/bin/$(Configuration)/$(TargetFramework)/libEngineCore.so" />
+      <_NativeEngineUnixFiles Include="../EngineEditor/bin/$(Configuration)/$(TargetFramework)/libsfml-*.so*" />
+      <_NativeEngineUnixFiles Include="../EngineEditor/bin/$(Configuration)/$(TargetFramework)/DejaVuSans.ttf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_NativeEngineUnixFiles)"
+          DestinationFolder="$(TargetDir)"
+          SkipUnchangedFiles="true"
+          Condition="Exists('../EngineEditor/bin/$(Configuration)/$(TargetFramework)/libEngineCore.so')" />
+  </Target>
 </Project>

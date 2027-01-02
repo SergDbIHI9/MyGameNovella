@@ -1,10 +1,10 @@
 # MyGameNovella & «Осколки Прошлого»
 
-![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat-square)
+![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20PWA-0078D6?style=flat-square)
 ![Editor](https://img.shields.io/badge/Editor-C%23%20%2F%20.NET%209%20%2F%20Avalonia-512BD4?style=flat-square)
 ![Runtime](https://img.shields.io/badge/Runtime-C%2B%2B17%20%2F%20SFML%203.1-8CC445?style=flat-square)
 ![Tests](https://img.shields.io/badge/Unit%20Tests-35%20%2F%2035%20passing-2EA043?style=flat-square)
-![Version](https://img.shields.io/badge/Version-0.9.4--exploration--update-CC2A3E?style=flat-square)
+![Version](https://img.shields.io/badge/Version-0.9.4.1--multiplatform-CC2A3E?style=flat-square)
 
 **MyGameNovella** — собственный движок и визуальный редактор новелл на **C# / Avalonia** с нативным графическим runtime-ядром на **C++17 / SFML 3.1**, а также разрабатываемая на нём детективно-мистическая визуальная новелла с элементами 2D-исследования **«Осколки Прошлого»** (`ShardsOfThePast.novel`).
 
@@ -27,6 +27,8 @@
 | [**docs/API_REFERENCE.md**](docs/API_REFERENCE.md) | Справочник `EngineCore.dll`, системных команд, Lua API и `PuzzleConfig` |
 | [**docs/QA_CHECKLIST.md**](docs/QA_CHECKLIST.md) | Чеклист тестирования для QA перед релизом |
 | [**website/index.html**](website/index.html) | Промо-сайт игры (живая версия: **[sergdbihi9.github.io/MyGameNovella](https://sergdbihi9.github.io/MyGameNovella/)** • релиз **[v0.9.4-test](https://github.com/SergDbIHI9/MyGameNovella/releases/tag/v0.9.4-test)**) |
+| [**website/play/index.html**](website/play/index.html) | Полная мобильная офлайн-версия (iPhone / iPad Safari PWA и браузер): **[sergdbihi9.github.io/MyGameNovella/play/](https://sergdbihi9.github.io/MyGameNovella/play/)** |
+| [**EngineAndroid/**](EngineAndroid/) | Нативный Android-проект (Kotlin + WebViewAssetLoader), собирающий офлайн-пакет `ShardsOfThePast_v0.9.4_Android.apk` |
 
 ---
 
@@ -105,6 +107,20 @@ dotnet test EngineEditor.Tests/EngineEditor.Tests.csproj -m:1 -nr:false -p:Enabl
 # Собрать архивы для скачивания на сайте (website/downloads/)
 powershell -ExecutionPolicy Bypass -File .\scripts\package_site_downloads.ps1
 ```
+
+### Сборка на Linux x64 и Android
+
+```bash
+# Linux x64: собрать libEngineCore.so (SFML 3.1 подтягивается автоматически при отсутствии в системе)
+bash scripts/build-enginecore.sh Release ./out-linux
+dotnet test EngineEditor.Tests/EngineEditor.Tests.csproj -c Release -p:EnableNativeEngineBuild=false
+
+# Android: подготовить офлайн-ассеты и собрать APK (JDK 17 + Android SDK)
+bash scripts/prepare-android-assets.sh
+cd EngineAndroid && gradle assembleRelease
+```
+
+Автоматическая сборка и публикация релизов для **Linux x64** (`ShardsOfThePast_Demo_Linux64.tar.gz`, `MyGameNovella_Editor_v0.9.4_Linux64.tar.gz`) и **Android** (`ShardsOfThePast_v0.9.4_Android.apk`) настроены в [`.github/workflows/build-ports.yml`](.github/workflows/build-ports.yml).
 
 ---
 
